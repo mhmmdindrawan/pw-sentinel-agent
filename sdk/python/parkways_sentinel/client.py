@@ -51,7 +51,7 @@ from datetime import datetime, timezone
 from .events import APP_EXCEPTION, HIGH_PRIORITY, SENTINEL_GAP
 from .outbox import MemoryOutbox, SqliteOutbox
 
-SDK_VERSION = "0.4.0"
+SDK_VERSION = "0.5.0"
 
 # Frames kept from a traceback (innermost last); enough to locate a bug
 # without shipping the whole call chain.
@@ -92,13 +92,18 @@ class EnrollError(Exception):
         self.status = status
 
 
-def enroll(base_url, site_key, device_id, gate, pos=None, gate_name=None, platform=None, app_version=None, timeout=5.0):
+def enroll(base_url, site_key, device_id, gate, pos=None, gate_name=None, platform=None, app_version=None, timeout=5.0,
+           kind=None):
     """Register this kiosk with the site's agent and return a dict with
     `token`, `location`, `gate`, `pos`, `site_name`. Call it once, when
     SENTINEL_TOKEN is empty, and save the token in the kiosk's local config:
     the site key is for this call only. Calling it again with the same
     device_id issues a new token and the old one stops working, which is
     how a reinstalled kiosk recovers without anyone touching the agent.
+
+    `kind` is "kiosk" (default) or, for an application that is not a gate
+    machine, "web", "server", "desktop", "mobile" or "service"; the
+    dashboard then lists it under Aplikasi and `gate` is its short label.
 
     Unlike SentinelClient this is a plain blocking call that raises
     EnrollError on failure, so the app decides what to do (keep running
@@ -111,6 +116,8 @@ def enroll(base_url, site_key, device_id, gate, pos=None, gate_name=None, platfo
         body["gate_name"] = gate_name
     if app_version:
         body["app_version"] = app_version
+    if kind:
+        body["kind"] = kind
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(base_url.rstrip("/") + "/v1/enroll", data=data,
                                  headers={"Content-Type": "application/json"}, method="POST")
@@ -173,6 +180,7 @@ class SentinelClient:
         gate_name=None,
         pos=None,
         transport=None,
+        kind=None,
     ):
         """`device_id` must uniquely and stably identify this kiosk/gate
         machine and must correspond to an entry (and its token) in the
@@ -204,11 +212,15 @@ class SentinelClient:
         `transport` is how the kiosk reaches its gate hardware, "mqtt" or
         "tcp" on Tongbao. It rides on every heartbeat and shows on the gate
         card next to the platform ("Tongbao · MQTT"); agents before v1.0.0
-        ignore it."""
+        ignore it.
+
+        `kind` ("kiosk", "web", "server", "desktop", "mobile", "service")
+        rides on every heartbeat too; anything but kiosk is listed under
+        Aplikasi on the dashboard. Agents before v1.0.0 ignore it."""
         self._device_id = device_id
         self._platform = platform or _default_platform()
         self._identity = {k: v for k, v in (("gate", gate), ("gate_name", gate_name), ("pos", pos),
-                                            ("transport", transport)) if v}
+                                            ("transport", transport), ("kind", kind)) if v}
         base = base_url.rstrip("/")
         self._url_event = base + "/v1/events"
         self._url_batch = base + "/v1/events/batch"

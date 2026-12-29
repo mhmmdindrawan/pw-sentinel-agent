@@ -1,0 +1,17 @@
+{
+    "name": "parkways/sentinel",
+    "description": "Report errors from PHP and Laravel apps to a Parkways Sentinel agent",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": ">=7.4",
+        "ext-json": "*"
+    },
+    "suggest": {
+        "ext-curl": "Faster HTTP; without it PHP streams are used (needs allow_url_fopen)"
+    },
+    "autoload": {
+        "psr-4": { "Parkways\\Sentinel\\": "src/" }
+    },
+    "bin": ["bin/sentinel-cron"]
+}

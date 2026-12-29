@@ -1,0 +1,38 @@
+{
+  "name": "@parkways/sentinel",
+  "version": "0.5.0",
+  "description": "Report errors from Node.js, web (via your backend) and Angular apps to a Parkways Sentinel agent",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": { "types": "./dist/esm/index.d.ts", "default": "./dist/esm/index.js" },
+      "require": { "types": "./dist/cjs/index.d.ts", "default": "./dist/cjs/index.js" }
+    },
+    "./relay": {
+      "import": { "types": "./dist/esm/relay.d.ts", "default": "./dist/esm/relay.js" },
+      "require": { "types": "./dist/cjs/relay.d.ts", "default": "./dist/cjs/relay.js" }
+    },
+    "./browser": {
+      "import": { "types": "./dist/esm/browser.d.ts", "default": "./dist/esm/browser.js" },
+      "require": { "types": "./dist/cjs/browser.d.ts", "default": "./dist/cjs/browser.js" }
+    },
+    "./angular": {
+      "import": { "types": "./dist/esm/angular.d.ts", "default": "./dist/esm/angular.js" },
+      "require": { "types": "./dist/cjs/angular.d.ts", "default": "./dist/cjs/angular.js" }
+    }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/cjs-package.mjs",
+    "test": "npm run build && node --test test/"
+  },
+  "devDependencies": {
+    "@types/node": "20.17.6",
+    "typescript": "5.6.3"
+  }
+}

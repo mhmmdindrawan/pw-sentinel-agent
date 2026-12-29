@@ -455,3 +455,15 @@ class EnrollTest(Base):
         _wait(lambda: "/v1/heartbeat" in a.paths())
         hb = [r[1] for r in a.requests if r[0] == "/v1/heartbeat"][0]
         self.assertEqual((hb["gate"], hb["gate_name"], hb["pos"]), ("G04", "Gate Motor", "POS02"))
+        self.assertNotIn("kind", hb)  # a kiosk does not have to say so
+
+    def test_application_kind_on_enroll_and_heartbeat(self):
+        a = self.agent()
+        enroll(a.url, "site-key-0123456789abcdef", "bad-webadm-01", "WEBADM", kind="web")
+        sent = [r[1] for r in a.requests if r[0] == "/v1/enroll"][0]
+        self.assertEqual(sent["kind"], "web")
+        c = self.client(a.url, heartbeat_interval=0.1, gate="WEBADM", kind="web")
+        c.beat()
+        _wait(lambda: "/v1/heartbeat" in a.paths())
+        hb = [r[1] for r in a.requests if r[0] == "/v1/heartbeat"][0]
+        self.assertEqual(hb["kind"], "web")
