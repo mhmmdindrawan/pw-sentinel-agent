@@ -23,6 +23,53 @@ resmi pertama untuk lokasi.
   "© 2026 Parkways Dashboard. All rights reserved."
 - Dashboard menyebut perangkat gate sebagai **Cashless**, bukan "kiosk"
   (misalnya "Antrean di Cashless", "Terjadi di Cashless").
+- Tautan kembali mengikuti asal halaman: daftar event satu masalah punya
+  "← BAD · 1" ke gate-nya, dan detail gate yang dibuka dari halaman Event
+  punya "← Event" yang kembali ke daftar dengan filter yang sama.
+- Filter halaman Event: kolom ketik Lokasi dan Device ID diganti dropdown
+  **Lokasi** dan **Gate** berisi gate yang dikenal agent (contoh
+  "BAD · 1 (BBD-1-1)"). Memilih lokasi menyaring daftar gate; dropdown
+  Lokasi disembunyikan bila agent hanya punya satu lokasi. Link lama dengan
+  `?device_id=` / `?location=` tetap berlaku.
+- Rentang waktu mengikuti penyimpanan data. Dengan reset harian
+  (`daily_reset_at`), pilihan waktu hanya **1 jam** dan **Hari ini (sejak
+  02.00)**; 24 jam / 7 hari / 30 hari dihapus karena isinya sama saja. Label
+  "24 jam" di detail gate dan kartu Ringkasan menjadi **hari ini**. Tanpa
+  reset harian, rentang yang melebihi `retention.days` tidak ditawarkan.
+  Link lama `range=7d`/`30d` jatuh ke pilihan bawaan. `/v1/auth/me` dan
+  respons login kini membawa `retention` (`days`, `daily_reset_at`).
+- Dashboard lebih ramah untuk teknisi lapangan:
+  - Gate yang belum pernah melapor memberi langkah yang jelas (cek Agent URL
+    dan Kunci lokasi di Pengaturan Sentinel), bukan nama variabel lama.
+    Begitu juga saat belum ada gate sama sekali.
+  - Grafik error per jam dimulai dari jam reset harian; jam sebelum reset
+    yang pasti kosong tidak ditampilkan.
+  - Nama gate yang sama dengan kodenya (misalnya "1") tidak ditulis dua kali.
+  - Saran "Event paling berisik" berbicara ke pembaca (laporkan ke developer
+    aplikasi Cashless), tanpa menyebut file dokumentasi.
+  - Kolom Kode error lebih pendek dan tidak terpotong.
+  - Filter lokasi di Ringkasan disembunyikan bila server hanya punya satu
+    lokasi.
+  - Detail gate tidak lagi menampilkan baris "—" untuk data yang memang tidak
+    dikirim gate itu (koneksi hardware, versi SDK, uptime, dll.).
+  - Subjudul detail gate cukup "Device ID …", tanpa istilah devices.yaml.
+  - Istilah "agent" diganti "server"/"server Sentinel" di tampilan.
+- Tata letak ala issue tracker (seperti Sentry), tetap dengan warna Parkways:
+  - Header gelap navy; tab aktif ditandai garis oranye.
+  - Ringkasan berbentuk daftar: satu baris per gate dengan garis warna status
+    di kiri, **grafik error 24 jam** per gate, kolom Error 1 jam / 24 jam dan
+    Terakhir terlihat. Insiden aktif memakai susunan yang sama.
+  - Kotak Total / Bermasalah / Perhatian / Normal bisa diklik untuk menyaring
+    gate menurut status.
+  - Detail gate dua kolom: grafik, insiden, kode error, riwayat dan timeline
+    di kiri; panel **Detail gate** dan **Kode error teratas** (bagian tiap
+    kode dari semua error hari itu) di kanan. Angka utama pindah ke samping
+    judul.
+  - Halaman Event: filter waktu/lokasi/gate/severity menyatu dalam satu
+    bilah, kolom cari berikon kaca pembesar, setiap baris bergaris warna
+    severity, dan detail event tampil sebagai label kunci/nilai.
+  - `/v1/fleet` kini membawa `hourly_24h` (jumlah error per jam per gate,
+    24 jam, yang lama dulu) dan `hourly_start`.
 
 ### Agent
 - Perbaikan: gate yang tidak mengirim heartbeat dan terus mengulang event
@@ -68,7 +115,46 @@ resmi pertama untuk lokasi.
 - `deploy/setup-lokasi.bat` + `setup-lokasi.ps1`: pemasangan di server
   Windows (folder bawaan `D:\ParkwaysSentinel`, task terjadwal SYSTEM).
 
+### Penyimpanan log 30 hari
+- Log disimpan **30 hari**, tidak lagi dihapus setiap jam 02.00.
+  `config.example.yaml` kini `daily_reset_at: ""`, `days: 30`,
+  `max_db_mb: 1024`. Dashboard otomatis kembali ke rentang 1 jam / 24 jam /
+  7 hari / 30 hari, dan Ringkasan menghitung 24 jam terakhir.
+- `setup-lokasi.sh` / `.ps1` menulis retensi itu setiap dijalankan, jadi
+  lokasi lama ikut pindah ke 30 hari saat setup diulang. Ubah lewat
+  `SENTINEL_RETENTION_DAYS` dan `SENTINEL_MAX_DB_MB`.
+- Agent menulis `retention: events are kept 30 days (database capped at
+  1024 MB)` saat start. Mode hanya-hari-berjalan tetap ada lewat
+  `daily_reset_at: "02:00"`.
+
+### Aplikasi (web, server, desktop, mobile)
+- Perangkat punya **jenis** (`kind`): `kiosk` (bawaan), `web`, `server`,
+  `desktop`, `mobile`, `service`. Diisi lewat `kind:` di `devices.yaml`,
+  `kind` pada `/v1/enroll`, atau heartbeat (untuk perangkat yang mendaftar
+  sendiri). CLI: `sentinel-agent device add -kind web …`. Kolom `kind`
+  ditambahkan otomatis ke database lama.
+- Dashboard: perangkat bukan kiosk tampil di bagian **Aplikasi** terpisah
+  dengan label jenisnya. Kartu Total menyebut "X gate · Y aplikasi". Detail
+  menulis "Detail aplikasi" dan "Antrean di aplikasi".
+- `docs/protocol-v1.md` punya bagian **SDK requirements**: perilaku wajib yang
+  sama untuk semua bahasa (outbox, batch, retry, penggabungan error berulang,
+  `SENTINEL_GAP`, heartbeat, variabel `SENTINEL_*`).
+
+### SDK baru (0.5.0)
+- `sdk/js` (`@parkways/sentinel`): Node.js/TypeScript, relay untuk backend
+  web (browser tidak memegang token), reporter browser, dan adaptor Angular.
+- `sdk/go`, `sdk/php` (Laravel / PHP-FPM, plus `bin/sentinel-cron`),
+  `sdk/rust`.
+- SDK Python 0.5.0: parameter `kind`.
+- `sdk/conformance/run.mjs` menguji setiap SDK terhadap agent asli (enroll,
+  event, penggabungan, putus-sambung + `SENTINEL_GAP`, outbox persisten,
+  token salah). Kelima SDK lulus.
+
 ### Perlu tindakan
+- Lokasi yang sudah terpasang: jalankan ulang `setup-lokasi.sh` (atau
+  kosongkan `daily_reset_at` dan isi `days: 30`, `max_db_mb: 1024` di
+  `config.yaml`), lalu restart. Data hari ini tidak hilang; mulai saat itu
+  data menumpuk sampai 30 hari.
 - Build dengan nomor versinya: `deploy/build.sh v1.0.0`. Nomor ini yang
   tampil di form login (build tanpa nomor menampilkan kode commit).
 - Ganti `registry.yaml` bersama binary (setup-lokasi melakukannya

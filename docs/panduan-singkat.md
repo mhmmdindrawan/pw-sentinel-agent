@@ -2,8 +2,8 @@
 
 **Cara kerjanya:** satu lokasi punya satu server. Sentinel dipasang di
 server itu. Semua gate (kiosk) di lokasi itu melapor ke Sentinel. Tim
-support melihat hasilnya di browser lewat Tailscale. Data hanya disimpan
-untuk hari berjalan: setiap jam 02.00 data kemarin dihapus otomatis.
+support melihat hasilnya di browser lewat Tailscale. Log disimpan
+**30 hari**; yang lebih tua dihapus otomatis.
 
 Contoh di bawah memakai PC uji: folder `~/sentinel-local`, IP Tailscale
 `100.112.209.33`. Di lokasi lain, ganti IP-nya dengan hasil
@@ -70,7 +70,7 @@ Berhasil kalau muncul baris:
 
 ```
 site PCC "Plaza Central City": 0 enrolled device(s), enrollment on
-retention: monitoring data is wiped daily at 02:00 ...
+retention: events are kept 30 days (database capped at 1024 MB)
 Parkways Sentinel Agent ... listening on 100.112.209.33:8787
 ```
 
@@ -156,25 +156,34 @@ lalu tempel di chat.
 
 ---
 
-## D. Data dan penghapusan harian
+## D. Penyimpanan data (30 hari)
 
-- Setiap **jam 02.00 (jam server)** event, insiden, dan riwayat hari
-  sebelumnya dihapus. Gate yang terdaftar, akun, dan kode error tetap
-  ada, jadi tidak ada yang perlu diulang.
-- **Server mati saat jam 02.00** (misalnya mati jam 00.00, hidup jam
-  07.00): data kemarin dihapus begitu server hidup jam 07.00. Event yang
-  tertahan di kiosk selama server mati tetap masuk dan tidak ikut
-  terhapus.
-- Ingin menyimpan bukti sebelum terhapus? Pakai **Salin untuk debugging**,
+- Event, insiden, dan riwayat status disimpan **30 hari**. Sekali sehari
+  data yang lebih tua dihapus. Gate yang terdaftar, akun, dan kode error
+  tidak pernah ikut terhapus.
+- Di halaman **Event**, pilih *Rentang waktu* 1 jam, 24 jam, 7 hari, atau
+  30 hari. Angka di Ringkasan dihitung untuk **24 jam terakhir**.
+- Batas ukuran database `max_db_mb` (bawaan 1024 MB). Kalau terlampaui,
+  event tertua dibuang lebih dulu dan dashboard memberi peringatan kuning.
+  Satu event ±700 byte, jadi 1 GB cukup untuk ±1,5 juta event.
+- Ingin menyimpan lebih lama, misalnya 60 hari? Jalankan ulang setup:
+
+  ```bash
+  SENTINEL_RETENTION_DAYS=60 SENTINEL_MAX_DB_MB=2048 bash setup-lokasi.sh
+  ```
+
+  atau ubah `days` dan `max_db_mb` di bagian `retention:` pada
+  `config.yaml`, lalu `systemctl --user restart sentinel`.
+- Ingin menyimpan bukti di luar Sentinel? Pakai **Salin untuk debugging**,
   atau:
 
   ```bash
   ./sentinel-agent backup -out ~/bukti-$(date +%F).db
   ```
 
-- Ingin mengganti jam hapus? Ubah `daily_reset_at` di `config.yaml`
-  (kosongkan untuk mematikan), lalu jalankan
-  `systemctl --user restart sentinel`.
+- Mode lama "hanya hari berjalan" masih ada: isi `daily_reset_at: "02:00"`
+  di `config.yaml`. Catatan: menjalankan ulang `setup-lokasi.sh`
+  mengembalikannya ke mode 30 hari.
 
 ---
 

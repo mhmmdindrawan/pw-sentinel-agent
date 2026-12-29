@@ -28,11 +28,12 @@ test("tiles and cards show every gate state, red first", async ({ page }) => {
   }
 });
 
-test("site line names the location and the agent; cards carry gate names", async ({ page }) => {
+test("site line names the location and the server; cards carry gate names", async ({ page }) => {
   await login(page);
   const site = page.locator(".site-line");
   await expect(site).toContainText("STI · Stasiun Tugu (demo)");
-  await expect(site).toContainText("agent ");
+  await expect(site).toContainText("server ");
+  await expect(site).not.toContainText("agent");
   await expect(page).toHaveTitle("STI — Parkways Sentinel");
 
   await expect(card(page, "STI-G04-POS01").locator(".name")).toHaveText("Gate Keluar Basement");
@@ -133,4 +134,53 @@ test("open incidents are listed with their gate, duration and event mix", async 
   await expect(page.getByRole("heading", { name: "Insiden" })).toBeVisible();
   const rows = page.locator("table").filter({ hasText: "Berlangsung" }).first().locator("tbody tr");
   await expect(rows.first()).toContainText("Berlangsung");
+});
+
+test("status tiles filter the stream; each gate row has a 24-hour graph", async ({ page }) => {
+  await login(page);
+  await expect(card(page, "STI-G01-POS01")).toBeVisible();
+  const reds = await page.locator("a.card.red").count();
+
+  const tRed = page.locator("button.tile").filter({ hasText: "Bermasalah" });
+  await tRed.click();
+  await expect(tRed).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("a.card:visible")).toHaveCount(reds);
+  await expect(page.locator("a.card.green:visible")).toHaveCount(0);
+
+  // Pressing it again (or "Total") shows every gate.
+  await tRed.click();
+  await expect(tRed).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("button.tile").filter({ hasText: "Total" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("a.card:visible")).toHaveCount(await page.locator("a.card").count());
+
+  // STI-G02 had errors in the last hours: its graph has bars, 24 slots in all.
+  const g02 = card(page, "STI-G02-POS01").locator(".spark svg rect");
+  await expect(g02).toHaveCount(24);
+  expect(await card(page, "STI-G02-POS01").locator(".spark rect.sp-bar").count()).toBeGreaterThan(0);
+  // A gate that never reported has an empty day.
+  await expect(card(page, "LBI-G02-POS01").locator(".spark rect.sp-bar")).toHaveCount(0);
+});
+
+test("applications are listed under Aplikasi, not under a location", async ({ page }) => {
+  await login(page);
+  const apps = page.locator('section[aria-label="Aplikasi"]');
+  await expect(apps).toBeVisible();
+  await expect(apps.locator("h2")).toContainText("Aplikasi");
+  await expect(apps.locator("a.card")).toHaveCount(3);
+  const web = card(page, "STI-WEBADM-01");
+  await expect(web.locator(".chip.kind")).toHaveText("Web");
+  await expect(web.locator(".name")).toHaveText("Dashboard Admin");
+  await expect(card(page, "STI-KASIR-01").locator(".chip.kind")).toHaveText("Desktop");
+  // Not in the location's gate list, and the kiosks carry no kind chip.
+  await expect(page.locator('section[aria-label="Lokasi STI"] a.card[href="#/device/STI-WEBADM-01"]')).toHaveCount(0);
+  await expect(card(page, "STI-G01-POS01").locator(".chip.kind")).toBeHidden();
+  // The Total tile says how the count splits.
+  await expect(page.locator("button.tile").filter({ hasText: "Total" }).locator(".sub")).toHaveText(/gate · 3 aplikasi/);
+
+  // The detail page calls it an application, not a gate.
+  await web.click();
+  await expect(page.locator("h1")).toContainText("Web · WEBADM");
+  await expect(page.getByRole("complementary", { name: "Detail aplikasi" })).toBeVisible();
+  await expect(page.locator(".dl div").filter({ hasText: "Jenis" }).locator("dd")).toHaveText("Web");
+  await expect(page.locator(".tile").filter({ hasText: "Antrean di aplikasi" })).toHaveCount(1);
 });

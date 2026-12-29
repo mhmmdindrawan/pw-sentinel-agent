@@ -15,6 +15,7 @@ const PID = path.join(RUN, "agent.pid");
 
 const LIVE = [
   ["STI-G01-POS01", 0], ["STI-G02-POS01", 0], ["STI-G03-POS01", 37], ["STI-G06-POS01", 0], ["LBI-G01-POS01", 0],
+  ["STI-WEBADM-01", 0], ["STI-PAYAPI-01", 0], // applications (kind web/server)
 ];
 
 // Build version, shown on the login form without the "v".

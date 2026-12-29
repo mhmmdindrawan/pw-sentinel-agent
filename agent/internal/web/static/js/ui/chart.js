@@ -3,6 +3,7 @@
 // view for screen readers / exact values. Drawn at the container's real
 // pixel width (and redrawn on resize) so text is never stretched.
 
+import { dayPhrase } from "../core/period.js";
 import { h, svg } from "../core/dom.js";
 import { fmtTime, tf } from "../core/format.js";
 
@@ -53,7 +54,7 @@ function drawBars(hours, W, tip) {
   const total = hours.reduce((a, x) => a + x.count, 0);
 
   const root = svg("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img",
-    "aria-label": `Error per jam, 24 jam terakhir: total ${total}, tertinggi ${max} dalam satu jam.` });
+    "aria-label": `Error per jam, ${dayPhrase()}: total ${total}, tertinggi ${max} dalam satu jam.` });
   for (const v of [0, nice / 2, nice]) {
     root.append(svg("line", { class: "grid-line", x1: padL, x2: W, y1: y(v), y2: y(v) }));
     root.append(svg("text", { class: "axis-label", x: padL - 6, y: y(v) + 4, "text-anchor": "end", text: String(Math.round(v)) }));

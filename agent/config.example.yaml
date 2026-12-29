@@ -55,16 +55,17 @@ incident:
   gap_minutes: 10
 
 retention:
-  # Wipe the day's monitoring data every day at this local time: events,
-  # incidents and status history from before it are deleted and the file
-  # compacted. Registered kiosks, users and error codes are kept, so
-  # nothing has to be re-done. The agent then only ever holds the current
-  # operating day (max ~24 h). If the agent was off at that time it
-  # catches up on start. Empty = off (then only `days` applies).
-  daily_reset_at: "02:00"
-  timezone: ""             # empty = server clock; or "Asia/Jakarta" / "Asia/Makassar" / "Asia/Jayapura"
-  days: 30                 # safety net when daily_reset_at is empty
-  max_db_mb: 500           # above this the oldest events go regardless
+  # Events, incidents and status history older than `days` are deleted
+  # once a day; the dashboard then offers 1 h / 24 h / 7 days / 30 days.
+  # ~700 bytes per event: 30 days of a busy site stays well under 1 GB.
+  days: 30
+  max_db_mb: 1024          # above this the oldest events go regardless
+  # Optional: wipe everything every day at this local time ("02:00") so the
+  # agent only holds the current operating day and the dashboard shows
+  # "Hari ini". Registered devices, users and error codes are kept. If the
+  # agent was off at that time it catches up on start. Empty = off.
+  daily_reset_at: ""
+  timezone: ""             # for daily_reset_at; empty = server clock, or "Asia/Jakarta" / "Asia/Makassar" / "Asia/Jayapura"
 
 # Telegram is OFF and not used in the rollout (2026-11-13): the dashboard
 # is the only channel. Leave the token and routes empty; the agent then

@@ -41,6 +41,7 @@ func TestQueryPlansStayIndexed(t *testing.T) {
 		{"device stats", deviceStatsSQL, []any{since, since, since}},
 		{"last errors", lastErrorsSQL, []any{`["STI-G01-POS01","STI-G02-POS01"]`}},
 		{"hourly errors", hourlyErrorsSQL, []any{"STI-G01-POS01", since}},
+		{"hourly errors all", hourlyErrorsAllSQL, []any{since}},
 		{"count unmapped", countUnmappedSQL, []any{since}},
 		{"summary all", summaryAll, summaryAllArgs},
 		{"summary device", summaryDev, summaryDevArgs},
@@ -106,6 +107,53 @@ func TestDeviceErrorStatsLatestErrorPerDevice(t *testing.T) {
 	}
 	if d, ok := stats["D"]; ok {
 		t.Errorf("D has no events but got %+v", d)
+	}
+}
+
+func TestHourlyErrorsAllMatchesPerDevice(t *testing.T) {
+	s := openTemp(t)
+	now := time.Date(2026, 11, 27, 9, 40, 0, 0, time.UTC)
+	add := func(dev, loc, sev string, at time.Time) {
+		t.Helper()
+		ts := at.Format(time.RFC3339)
+		if _, err := s.InsertEvent(model.StoredEvent{
+			DeviceID: dev, EventID: dev + ts + loc + sev, Location: loc, Gate: "G01", Category: "APP",
+			ErrorCode: "X", Event: "E", Severity: sev, ReceivedAt: ts,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("A", "STI", "HIGH", now.Add(-5*time.Minute))        // current hour
+	add("A", "STI", "LOW", now.Add(-10*time.Minute))        // current hour
+	add("A", "STI", "HIGH", now.Add(-23*time.Hour))         // oldest bucket
+	add("A", "STI", "HIGH", now.Add(-25*time.Hour))         // outside
+	add("A", "STI", "INFO", now.Add(-time.Minute))          // never counts
+	add("A", "UNMAPPED", "CRITICAL", now.Add(-time.Minute)) // wrong token
+	add("B", "STI", "MEDIUM", now.Add(-3*time.Hour))
+
+	all, err := s.HourlyErrorsAll(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := all["C"]; ok || len(all) != 2 {
+		t.Fatalf("devices = %v, want only A and B", all)
+	}
+	for _, dev := range []string{"A", "B"} {
+		one, err := s.HourlyErrors(dev, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(all[dev]) != len(one) {
+			t.Fatalf("%s: %d buckets, per-device has %d", dev, len(all[dev]), len(one))
+		}
+		for i := range one {
+			if all[dev][i] != one[i].Count {
+				t.Errorf("%s hour %s: all=%d, per-device=%d", dev, one[i].Hour, all[dev][i], one[i].Count)
+			}
+		}
+	}
+	if all["A"][23] != 2 || all["A"][0] != 1 {
+		t.Errorf("A = %v, want 1 in the oldest and 2 in the current hour", all["A"])
 	}
 }
 

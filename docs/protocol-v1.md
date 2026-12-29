@@ -80,7 +80,8 @@ header.
   "pos":        "POS01",
   "gate_name":  "Gate Keluar Utara",
   "platform":   "tongbao",
-  "app_version":"3.38.0"
+  "app_version":"3.38.0",
+  "kind":       "kiosk"
 }
 ```
 
@@ -92,12 +93,13 @@ header.
 | `pos`       | no  | Same charset as `device_id`. |
 | `gate_name` | no  | Human label shown on the card (≤ 64 chars). |
 | `platform`, `app_version` | no | Stored as the first heartbeat so the card is complete immediately. |
+| `kind` | no | *(v1.0.0)* `kiosk` (default when empty), `web`, `server`, `desktop`, `mobile` or `service`, case-insensitive. Anything but `kiosk` is an **application** and is listed in the dashboard's *Aplikasi* section instead of under its location. For an application `gate` is its short label (`WEBADM`, `PAYAPI`, ≤ 16 `A–Z 0–9`), and error codes keep the `LOC-GATE-CODE-NNN` form. Unknown value → **400**. Older agents ignore it. |
 
 Response **201**:
 
 ```json
 {"device_id":"PCC-G01-POS01","location":"PCC","gate":"G01","pos":"POS01",
- "site_name":"Plaza Central City","token":"<48-char token>"}
+ "kind":"kiosk","site_name":"Plaza Central City","token":"<64 hex chars>"}
 ```
 
 `location` is always the agent's `site.code` — a kiosk cannot claim another
@@ -110,7 +112,7 @@ once), which is how a reinstalled kiosk recovers without an operator. A
 | Status | Meaning |
 |---|---|
 | `201` | Enrolled (or re-enrolled). |
-| `400` | Bad JSON or an invalid `device_id`/`gate`/`pos`. |
+| `400` | Bad JSON or an invalid `device_id`/`gate`/`pos`/`kind`. |
 | `401` | Wrong site key. |
 | `404` | Enrollment is off on this agent (`site.code` or `site.enroll_key` unset). |
 | `409` | `device_id` belongs to a static `devices.yaml` entry. |
@@ -218,6 +220,7 @@ heartbeating and shows up as STALE/DOWN.
 | `platform`       | string | Product variant/OS: `tongbao` (Lubuntu ARM + gate hardware), `windows`, `linux`. Lower-cased by the agent, kept until the next value. Shown on the gate card so hardware events are read in context. |
 | `transport`      | string | *(v1.0.0)* How the kiosk reaches its gate hardware: `mqtt` or `tcp` (a Tongbao runs either). Lower-cased; anything other than a short word (`a–z 0–9 - _`, ≤ 16 chars) is ignored. Kept until the next value, shown as "Tongbao · MQTT". Older agents ignore it. SDK: `SentinelClient(transport=...)` (0.4.0). |
 | `gate_name`      | string | Human label of the gate as set in the kiosk app's settings (≤ 64 chars). Updates the card/detail title for any device. |
+| `kind`           | string | *(v1.0.0)* Same values as on enroll. For an **enrolled** device a change moves it between a location and *Aplikasi*; empty keeps the current kind; ignored for static devices (set `kind:` in `devices.yaml`). |
 | `gate`, `pos`    | string | Identity the kiosk claims for itself. For an **enrolled** device a change moves it (its future events get the new gate/pos; logged as "moved itself"). For a static `devices.yaml` device these are ignored — gate is the operator's decision. |
 
 Response **200** `{"status": "ok", "server_time": "<RFC3339>"}`. Heartbeats
@@ -302,9 +305,78 @@ kiosk's credential is write-only and must not read other kiosks' data.
   has under 1 GiB free.
 
 Each device row includes `name` (the kiosk's `gate_name`), `platform`,
-`status_since` and `enrolled` (true when the token came from `/v1/enroll`).
+`kind` (`kiosk` or the application kind), `status_since` and `enrolled`
+(true when the token came from `/v1/enroll`).
 
 `GET /v1/events` filters: `device_id`, `location`, `gate`, `error_code`,
 `event`, `severity` (minimum: `MEDIUM` also returns HIGH and CRITICAL),
 `since`/`until` (RFC3339, on `received_at`), `limit` (≤ 1000, default 100)
 and `before_id` for paging back (newest first).
+
+## SDK requirements (every language)
+
+Sentinel SDKs exist per language (`sdk/<language>`). They must behave the
+same, so an event looks identical on the dashboard whichever app sent it.
+`sdk/python` is the reference implementation; `sdk/conformance` checks
+the others against a real agent.
+
+**Configuration** (environment variables, same names everywhere):
+
+| Variable | Meaning |
+|---|---|
+| `SENTINEL_AGENT_URL` | Agent base URL, e.g. `http://100.80.1.5:8787` (Tailscale/LAN only). |
+| `SENTINEL_DEVICE_ID` | Unique per running instance, e.g. `BAD-WEBADM-01`. |
+| `SENTINEL_TOKEN` | Device token. Empty → enroll with the site key and persist the returned token. |
+| `SENTINEL_SITE_KEY` | Site enroll key; only needed until a token exists. Never logged. |
+| `SENTINEL_KIND` | `kiosk`, `web`, `server`, `desktop`, `mobile` or `service`. |
+| `SENTINEL_GATE` | Gate code (kiosk) or application label (others), `A–Z 0–9`, ≤ 16. |
+
+**Behaviour:**
+
+1. **Never hurt the host app.** Every public call returns immediately and
+   never throws; sending happens on a background worker (thread,
+   goroutine, task). A failed send is retried, never surfaced as an
+   exception.
+2. **Idempotent.** Each event gets a UUIDv4 `event_id` when created, kept
+   through retries, so a resend is answered `duplicate`, not stored twice.
+3. **Persistent outbox.** Events wait in an outbox (SQLite or file; memory
+   as fallback) and leave it only when the agent acknowledged them. Bounded
+   by rows (default 10 000) and age (default 7 days). When full, events
+   that are neither HIGH/CRITICAL nor in the registry's high-priority list
+   go first; every discarded event counts toward `outbox_dropped`.
+4. **Batching.** Drain the outbox through `POST /v1/events/batch`, at most
+   100 per request (default 50). Per item: `created`/`duplicate` → done;
+   `error` with `retryable: true` → keep and back off; `error` otherwise →
+   drop. A `404` or permanent `4xx` for the whole batch → fall back to
+   `POST /v1/events` one by one.
+5. **Retry policy.** Network error, `401`, `404`, `408`, `429` and `5xx` →
+   keep the events and retry with backoff 1, 2, 4 … 60 s (`401`/`404` are
+   usually a token not yet known or a wrong URL: an operator fix, so the
+   events must survive it). Any other `4xx` is permanent for that event:
+   drop it. Heartbeat `404` (old agent) → stop sending heartbeats, without
+   backing off.
+6. **Coalescing.** Key = `event`, `device`, `category`, `endpoint`,
+   `http_status`. The first occurrence in a 60 s window is sent at once;
+   repeats are only counted. When the window closes and there were
+   repeats, send one summary: a copy of the first event with a new
+   `event_id`, `occurred_at` = last repeat, `message` "repeated N more
+   time(s) after the first report", and `context.coalesced_count`,
+   `first_seen`, `last_seen`.
+7. **Gap marker.** On the first success after one or more failures, queue
+   one `SENTINEL_GAP` event: `message` "agent unreachable for Ns; H
+   event(s) held and now delivered, L lost", `context.offline_seconds`,
+   `pending_at_reconnect`, `dropped`; `severity: MEDIUM` only when L > 0.
+8. **Heartbeat** at most every 60 s, and only if the host app called
+   `beat()` since the previous one (a hung main loop must go STALE).
+   Body: `device_id`, `sdk_version`, `uptime_s`, `outbox_pending`,
+   `outbox_dropped`, `sent_at`, `platform`, plus when set `app_version`,
+   `kind`, `gate`, `gate_name`, `pos`, `transport`. Server-side SDKs
+   without a main loop may call `beat()` from a timer.
+9. **API:** `enroll()`, `error(event, message, severity?, context?)`,
+   `apiError(endpoint, http_status, duration_ms, ...)`,
+   `exception(err)` (with `stack`), `beat()`, `flush(timeout)`,
+   `close()`. Optional framework hooks (uncaught exceptions, HTTP
+   middleware) call these.
+10. **Browsers never hold a token.** A web front end reports to its own
+    backend, which forwards with the backend's SDK (the agent sends no
+    CORS headers and stays on Tailscale/LAN).

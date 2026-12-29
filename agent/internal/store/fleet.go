@@ -105,6 +105,11 @@ const (
 		FROM events
 		WHERE device_id = ? AND received_at >= ? AND severity != 'INFO' AND location != 'UNMAPPED'
 		GROUP BY hour`
+	hourlyErrorsAllSQL = `
+		SELECT device_id, substr(received_at, 1, 13) AS hour, COUNT(*)
+		FROM events INDEXED BY idx_events_received_at
+		WHERE received_at >= ? AND severity != 'INFO' AND location != 'UNMAPPED'
+		GROUP BY device_id, hour`
 	countUnmappedSQL = `SELECT COUNT(*) FROM events WHERE location = 'UNMAPPED' AND received_at >= ?`
 )
 
@@ -189,6 +194,40 @@ func (s *Store) HourlyErrors(deviceID string, now time.Time) ([]HourCount, error
 		out = append(out, HourCount{Hour: h, Count: counts[h]})
 	}
 	return out, nil
+}
+
+// HourlyErrorsAll is HourlyErrors for every device at once, as bare counts
+// (oldest hour first, same 24 hours), for the fleet view's per-gate graph.
+// Devices without events in the window are left out.
+func (s *Store) HourlyErrorsAll(now time.Time) (map[string][]int, error) {
+	now = now.UTC().Truncate(time.Hour)
+	start := now.Add(-23 * time.Hour)
+	rows, err := s.db.Query(hourlyErrorsAllSQL, start.Format(time.RFC3339))
+	if err != nil {
+		return nil, fmt.Errorf("query hourly errors: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]int{}
+	for rows.Next() {
+		var id, h string
+		var n int
+		if err := rows.Scan(&id, &h, &n); err != nil {
+			return nil, err
+		}
+		t, err := time.Parse("2006-01-02T15", h)
+		if err != nil {
+			continue
+		}
+		i := int(t.Sub(start) / time.Hour)
+		if i < 0 || i >= 24 {
+			continue
+		}
+		if out[id] == nil {
+			out[id] = make([]int, 24)
+		}
+		out[id][i] += n
+	}
+	return out, rows.Err()
 }
 
 type HourCount struct {

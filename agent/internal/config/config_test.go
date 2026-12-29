@@ -31,3 +31,16 @@ func TestIngestAndIncidentDefaults(t *testing.T) {
 		t.Fatalf("explicit: %+v %+v", cfg.Ingest, cfg.Incident)
 	}
 }
+
+// New sites start from config.example.yaml (setup-lokasi copies it), so it
+// must keep 30 days of logs, not wipe them every night.
+func TestExampleConfigKeepsThirtyDays(t *testing.T) {
+	cfg, err := Load(filepath.Join("..", "..", "config.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cfg.Retention
+	if r.Days != 30 || r.MaxDBMB != 1024 || r.DailyResetAt != "" {
+		t.Fatalf("retention: %+v", r)
+	}
+}

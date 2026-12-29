@@ -27,8 +27,9 @@ import (
 type Entry struct {
 	DeviceID string
 	Location string
-	Gate     string
+	Gate     string // gate code for a kiosk, short app label for anything else
 	POS      string
+	Kind     string // KindKiosk, KindWeb, ... — never empty after Load/enroll
 	Token    string // plaintext for static entries, "" for enrolled ones
 	Enrolled bool   // registered at runtime through POST /v1/enroll
 }
@@ -45,6 +46,7 @@ type deviceFile struct {
 		Location string `yaml:"location"`
 		Gate     string `yaml:"gate"`
 		POS      string `yaml:"pos"`
+		Kind     string `yaml:"kind"`
 		Token    string `yaml:"token"`
 	} `yaml:"devices"`
 }
@@ -74,11 +76,16 @@ func Load(path string) (*Registry, error) {
 			return nil, fmt.Errorf("devices file %s: devices %q and %q share the same token", path, existing.DeviceID, id)
 		}
 
+		kind, ok := NormalizeKind(d.Kind)
+		if !ok {
+			return nil, fmt.Errorf("devices file %s: device %q has unknown kind %q (one of %s)", path, id, d.Kind, strings.Join(Kinds, ", "))
+		}
 		entry := Entry{
 			DeviceID: id,
 			Location: strings.ToUpper(strings.TrimSpace(d.Location)),
 			Gate:     strings.ToUpper(strings.TrimSpace(d.Gate)),
 			POS:      strings.TrimSpace(d.POS),
+			Kind:     kind,
 			Token:    token,
 		}
 		r.byDeviceID[id] = entry
@@ -98,6 +105,37 @@ func newRegistry() *Registry {
 		byToken:     make(map[string]Entry),
 		byTokenHash: make(map[string]Entry),
 	}
+}
+
+// Kinds of device. A kiosk is a gate machine and is listed under its
+// location; everything else (a web backend, a server job, a desktop or
+// mobile app) is an application, listed in its own section.
+const (
+	KindKiosk   = "kiosk"
+	KindWeb     = "web"
+	KindServer  = "server"
+	KindDesktop = "desktop"
+	KindMobile  = "mobile"
+	KindService = "service"
+)
+
+// Kinds lists every accepted kind, KindKiosk first.
+var Kinds = []string{KindKiosk, KindWeb, KindServer, KindDesktop, KindMobile, KindService}
+
+// NormalizeKind lower-cases s and maps "" to KindKiosk, so every device
+// registered before kinds existed stays a kiosk. ok is false for anything
+// not in Kinds.
+func NormalizeKind(s string) (string, bool) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return KindKiosk, true
+	}
+	for _, k := range Kinds {
+		if s == k {
+			return k, true
+		}
+	}
+	return "", false
 }
 
 // HashToken is how enrolled tokens are stored and looked up.
@@ -144,16 +182,16 @@ func (r *Registry) PutEnrolled(e Entry, tokenHash string) error {
 	return nil
 }
 
-// UpdateEnrolled changes gate/pos of an enrolled device in place (the token
-// stays). ok is false for unknown or static devices.
-func (r *Registry) UpdateEnrolled(deviceID, gate, pos string) (Entry, bool) {
+// UpdateEnrolled changes gate/pos/kind of an enrolled device in place (the
+// token stays). ok is false for unknown or static devices.
+func (r *Registry) UpdateEnrolled(deviceID, gate, pos, kind string) (Entry, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.byDeviceID[deviceID]
 	if !ok || !e.Enrolled {
 		return Entry{}, false
 	}
-	e.Gate, e.POS = gate, pos
+	e.Gate, e.POS, e.Kind = gate, pos, kind
 	r.byDeviceID[deviceID] = e
 	for h, x := range r.byTokenHash {
 		if x.DeviceID == deviceID {

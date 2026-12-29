@@ -20,8 +20,8 @@ Perbedaan dengan [deploy-vps.md](deploy-vps.md): tidak ada agent pusat,
 
 Agent diukur pada PC lokal (2026-11-12): **±16 MB RAM, <1 % CPU** saat
 idle dengan heartbeat per menit, 32 MB pada 2,7 juta event. Satu event
-±700 byte di disk. Dengan `retention.days: 30` dan `max_db_mb: 500`
-database tidak akan melewati 500 MB apa pun yang terjadi di kiosk. Tidak
+±700 byte di disk. Dengan `retention.days: 30` dan `max_db_mb: 1024`
+(bawaan setup) database tidak akan melewati 1 GB apa pun yang terjadi di kiosk. Tidak
 ada dependensi lain (binary tunggal, SQLite tertanam).
 
 - Linux x86_64 atau Windows x86_64 (binary dari `deploy/build.sh`).
@@ -61,8 +61,9 @@ server:
   session_secret: "<openssl rand -hex 32>"
 
 retention:
-  days: 30
-  max_db_mb: 500
+  days: 30            # log disimpan 30 hari
+  max_db_mb: 1024
+  daily_reset_at: ""  # "02:00" = hanya simpan hari berjalan
 ```
 
 Buat kunci lokasi sekali: `openssl rand -hex 16`. Simpan di environment

@@ -24,6 +24,9 @@ type Heartbeat struct {
 	Name string `json:"gate_name,omitempty"`
 	Gate string `json:"gate,omitempty"`
 	POS  string `json:"pos,omitempty"`
+	// Kind is kiosk/web/server/desktop/mobile/service; only moves an
+	// enrolled device, like Gate/POS.
+	Kind string `json:"kind,omitempty"`
 }
 
 // EnrollRequest is what a kiosk posts to POST /v1/enroll, authenticated by
@@ -36,6 +39,7 @@ type EnrollRequest struct {
 	Name       string `json:"gate_name,omitempty"`
 	Platform   string `json:"platform,omitempty"`
 	AppVersion string `json:"app_version,omitempty"`
+	Kind       string `json:"kind,omitempty"` // "" = kiosk
 }
 
 // DeviceState is the agent's latest knowledge of one device, kept in its
@@ -94,6 +98,9 @@ type FleetDevice struct {
 	Location string `json:"location"`
 	Gate     string `json:"gate"`
 	POS      string `json:"pos,omitempty"`
+	// Kind is "kiosk" for a gate machine, otherwise the kind of
+	// application (web, server, desktop, mobile, service).
+	Kind     string `json:"kind"`
 	Status   string `json:"status"`
 	Color    string `json:"color"`
 	LastSeen string `json:"last_seen,omitempty"`

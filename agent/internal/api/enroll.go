@@ -60,13 +60,18 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid pos")
 		return
 	}
+	kind, ok := devices.NormalizeKind(req.Kind)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "kind must be one of "+strings.Join(devices.Kinds, ", "))
+		return
+	}
 
 	token, err := devices.NewToken()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	entry := devices.Entry{DeviceID: req.DeviceID, Location: s.cfg.Site.Code, Gate: req.Gate, POS: req.POS}
+	entry := devices.Entry{DeviceID: req.DeviceID, Location: s.cfg.Site.Code, Gate: req.Gate, POS: req.POS, Kind: kind}
 	hash := devices.HashToken(token)
 	if err := s.devReg.PutEnrolled(entry, hash); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
@@ -87,40 +92,56 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		log.Printf("warning: %v", err)
 	}
 	s.enrollLimiter.reset(ip)
-	log.Printf("enrolled %s as %s %s %s from %s", entry.DeviceID, entry.Location, entry.Gate, entry.POS, ip)
+	log.Printf("enrolled %s (%s) as %s %s %s from %s", entry.DeviceID, entry.Kind, entry.Location, entry.Gate, entry.POS, ip)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"device_id": entry.DeviceID,
 		"location":  entry.Location,
 		"gate":      entry.Gate,
 		"pos":       entry.POS,
+		"kind":      entry.Kind,
 		"site_name": s.cfg.Site.Name,
 		"token":     token,
 	})
 }
 
-// applyIdentityClaims moves an enrolled device to the gate/pos its kiosk
-// now reports (the app's settings changed). Static devices only get their
-// name updated — their gate is the operator's decision.
+// applyIdentityClaims moves an enrolled device to the gate/pos/kind it now
+// reports (the app's settings changed). Static devices only get their name
+// updated — their gate is the operator's decision. An empty claim keeps
+// what the device had.
 func (s *Server) applyIdentityClaims(dev devices.Entry, hb model.Heartbeat, now time.Time) {
-	gate := strings.ToUpper(strings.TrimSpace(hb.Gate))
-	pos := strings.TrimSpace(hb.POS)
-	if !dev.Enrolled || gate == "" || !devices.ValidLabel(gate) || (pos != "" && !devices.ValidDeviceID(pos)) {
+	if !dev.Enrolled {
 		return
 	}
-	if gate == dev.Gate && (pos == "" || pos == dev.POS) {
-		return
+	gate := strings.ToUpper(strings.TrimSpace(hb.Gate))
+	pos := strings.TrimSpace(hb.POS)
+	kind := dev.Kind
+	if hb.Kind != "" {
+		k, ok := devices.NormalizeKind(hb.Kind)
+		if !ok {
+			return
+		}
+		kind = k
+	}
+	if gate == "" {
+		gate = dev.Gate
 	}
 	if pos == "" {
 		pos = dev.POS
 	}
-	if _, ok := s.devReg.UpdateEnrolled(dev.DeviceID, gate, pos); !ok {
+	if !devices.ValidLabel(gate) || (pos != "" && !devices.ValidDeviceID(pos)) {
 		return
 	}
-	if err := s.db.UpdateEnrolledIdentity(dev.DeviceID, gate, pos, now.UTC().Format(time.RFC3339)); err != nil {
+	if gate == dev.Gate && pos == dev.POS && kind == dev.Kind {
+		return
+	}
+	if _, ok := s.devReg.UpdateEnrolled(dev.DeviceID, gate, pos, kind); !ok {
+		return
+	}
+	if err := s.db.UpdateEnrolledIdentity(dev.DeviceID, gate, pos, kind, now.UTC().Format(time.RFC3339)); err != nil {
 		log.Printf("warning: %v", err)
 		return
 	}
-	log.Printf("device %s moved itself from %s %s to %s %s", dev.DeviceID, dev.Gate, dev.POS, gate, pos)
+	log.Printf("device %s moved itself from %s %s %s to %s %s %s", dev.DeviceID, dev.Kind, dev.Gate, dev.POS, kind, gate, pos)
 }
 
 func trimName(s string) string {

@@ -90,7 +90,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteStrictMode,
 		Secure:   r.TLS != nil,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"username": usr.Name, "role": usr.Role})
+	writeJSON(w, http.StatusOK, s.meJSON(usr))
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +100,18 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	usr := r.Context().Value(userKey).(auth.User)
-	writeJSON(w, http.StatusOK, map[string]any{"username": usr.Name, "role": usr.Role})
+	writeJSON(w, http.StatusOK, s.meJSON(usr))
+}
+
+// meJSON is the signed-in user plus what the dashboard needs to label its
+// time windows: with a daily reset only today's data exists, so "7 days"
+// would silently show the same as "today".
+func (s *Server) meJSON(usr auth.User) map[string]any {
+	ret := map[string]any{"days": s.cfg.Retention.Days}
+	if s.cfg.Retention.DailyResetAt != "" {
+		ret["daily_reset_at"] = s.cfg.Retention.DailyResetAt
+	}
+	return map[string]any{"username": usr.Name, "role": usr.Role, "retention": ret}
 }
 
 // loginLimiter blocks an IP for a while after too many failed logins.

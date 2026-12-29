@@ -1,16 +1,19 @@
-// Gate detail: status, stat tiles, hourly chart, 24h code summary and the
-// event timeline. Refreshes every 30s in place; the timeline is not
+// Gate detail, laid out like an issue page: title and headline numbers on
+// top, the story (chart, incidents, codes, history, timeline) in the main
+// column and the gate's facts plus its top error codes in a side column. Refreshes every 30s in place; the timeline is not
 // reloaded under the user's feet — a "new events" notice appears instead.
 
+import { dayWord, dayPhrase, dailyReset, sinceReset } from "../core/period.js";
 import { h, setText } from "../core/dom.js";
 import { api, ApiError } from "../core/api.js";
 import { Poller } from "../core/poller.js";
-import { nf, fmtTime, fmtDuration, fmtSinceDuration, STATUS_TEXT, statusLabel, platformLabel, transportLabel, eventLabel, shortCode, incidentCodes } from "../core/format.js";
+import { nf, fmtTime, fmtDuration, fmtSinceDuration, STATUS_TEXT, statusLabel, platformLabel, transportLabel, eventLabel, shortCode, incidentCodes, gateName, isApp, kindLabel } from "../core/format.js";
 import { agoEl, setAgo, sinceEl, setSince } from "../core/ticker.js";
 import { statusBadge, sevBadge } from "../ui/badges.js";
 import { tile } from "../ui/tile.js";
 import { hourlyChart } from "../ui/chart.js";
 import { eventList } from "../ui/events.js";
+import { backLink, fromPage } from "../ui/back.js";
 
 const INTERVAL = 30000;
 
@@ -22,14 +25,16 @@ export function mount(root, params, ctx) {
   const sub = h("div", { class: "muted small mono", text: id });
 
   const tErr1 = tile("Error 1 jam");
-  const tErr24 = tile("Error 24 jam");
+  const topCodes = h("div", { class: "dist" }, h("p", { class: "muted small", text: "Memuat…" }));
+  const tErr24 = tile("Error " + dayWord());
   const tOutbox = tile("Antrean di Cashless", { sub: "event belum terkirim" });
   const tUptime = tile("Uptime aplikasi");
 
   const info = {};
+  const rows = {};
   const infoItem = (key, label) => {
     info[key] = h("dd", { class: "skeleton-text", text: "—————" });
-    return h("div", {}, h("dt", { text: label }), info[key]);
+    return (rows[key] = h("div", {}, h("dt", { text: label }), info[key]));
   };
   const seenAgo = agoEl("");
   const seenAbs = h("span");
@@ -45,35 +50,39 @@ export function mount(root, params, ctx) {
   const noisy = h("div", { class: "notice", hidden: true });
   const events = eventList({ fixed: { device_id: id }, onAuthError: ctx.onAuthError });
 
-  const body = h("div", {},
-    h("div", { class: "tiles" }, tErr1, tErr24, tOutbox, tUptime),
-    h("div", { class: "panel" }, h("dl", { class: "dl" },
+  let side, factsBox;
+  const box = (title, ...content) => h("section", { class: "box" }, h("div", { class: "box-head" }, h("h2", { text: title })), ...content);
+  const facts = h("dl", { class: "dl" },
       h("div", {}, h("dt", { text: "Status" }), h("dd", {}, (info.status = h("span", { class: "skeleton-text", text: "—————" })), " ", statusSince)),
       h("div", {}, h("dt", { text: "Terakhir terlihat" }), h("dd", {}, seenAgo, " ", seenAbs)),
       infoItem("hb", "Heartbeat terakhir"),
       infoItem("ev", "Event terakhir"),
+      infoItem("kind", "Jenis"),
       infoItem("platform", "Platform"),
       infoItem("transport", "Koneksi hardware"),
       infoItem("app", "Versi aplikasi"),
       infoItem("sdk", "Versi SDK"),
       infoItem("addr", "Alamat"),
-      infoItem("pos", "POS"))),
-    h("h2", { text: "Insiden" }),
-    incidentBox,
-    h("h2", { text: "Error per jam (24 jam terakhir)" }),
-    h("div", { class: "panel" }, chart),
-    h("h2", { text: "Ringkasan kode error (24 jam)" }),
-    noisy,
-    summaryBox,
-    h("h2", { text: "Riwayat status" }),
-    historyBox,
-    h("h2", { text: "Timeline event" }),
-    events.el);
+      infoItem("pos", "POS"));
+  const body = h("div", { class: "issue-layout" },
+    h("div", { class: "issue-main" },
+      box(dailyReset() ? `Error per jam (hari ini, sejak ${dailyReset().replace(":", ".")})` : "Error per jam (24 jam terakhir)", h("div", { class: "box-body" }, chart)),
+      box("Insiden", incidentBox),
+      noisy,
+      box(`Ringkasan kode error (${dayWord()})`, summaryBox),
+      box("Riwayat status", historyBox),
+      h("section", { class: "timeline" }, h("h2", { text: "Timeline event" }), events.el)),
+    (side = h("aside", { class: "issue-side", "aria-label": "Detail gate" },
+      (factsBox = box("Detail gate", h("div", { class: "box-body" }, facts))),
+      box(`Kode error teratas (${dayWord()})`, h("div", { class: "box-body" }, topCodes)))));
 
+  // From the event list, go back to it (with its filters); else Ringkasan.
+  const from = fromPage(ctx.from);
+  const back = from && from.label === "Event" ? backLink(from.href, "Event") : backLink("#/", "Ringkasan");
   root.replaceChildren(
-    h("div", { class: "pagehead" }, h("div", {},
-      h("a", { href: "#/", class: "small back", text: "← Ringkasan" }),
-      h("div", { class: "title-row" }, title, badge), sub)),
+    h("div", { class: "pagehead issue-head" },
+      h("div", { class: "issue-title" }, back, h("div", { class: "title-row" }, title, badge), sub),
+      h("div", { class: "tiles head-stats" }, tErr1, tErr24, tOutbox, tUptime)),
     body);
 
   let summaryKey = "", historyKey = "", incidentKey = "";
@@ -82,19 +91,29 @@ export function mount(root, params, ctx) {
       poller.stop();
       title.replaceChildren("Gate tidak ditemukan");
       body.replaceChildren(h("div", { class: "panel" },
-        h("p", { text: `Device ${id} tidak terdaftar di agent ini.` }),
+        h("p", { text: `Tidak ada gate dengan Device ID ${id} di server Sentinel ini. Mungkin gate sudah dicabut, atau alamatnya salah ketik.` }),
         h("a", { href: "#/", text: "Kembali ke ringkasan" })));
       return;
     }
     const d = data.device;
-    document.title = `${d.location} ${d.gate}${d.name ? " " + d.name : ""} — Parkways Sentinel`;
-    title.replaceChildren(`${d.location} · ${d.gate}`, d.name ? h("span", { class: "title-name", text: d.name }) : "");
-    setText(sub, d.device_id + (d.enrolled ? " · terdaftar sendiri lewat kunci lokasi" : " · dari devices.yaml"));
+    const nm = gateName(d);
+    // An application (web/server/desktop/mobile) is not a gate: say so.
+    const app = isApp(d);
+    const head = app ? `${kindLabel(d.kind) || "Aplikasi"} · ${d.gate}` : `${d.location} · ${d.gate}`;
+    document.title = `${head.replace(" · ", " ")}${nm ? " " + nm : ""} — Parkways Sentinel`;
+    title.replaceChildren(head, nm ? h("span", { class: "title-name", text: nm }) : "");
+    const what = app ? "Detail aplikasi" : "Detail gate";
+    side.setAttribute("aria-label", what);
+    setText(factsBox.querySelector("h2"), what);
+    tOutbox.setLabel(app ? "Antrean di aplikasi" : "Antrean di Cashless");
+    setText(sub, "Device ID " + d.device_id);
     badge.hidden = false;
     badge.update(d.color, statusLabel(d));
     tErr1.update(nf.format(d.errors_1h || 0));
     tErr24.update(nf.format(d.errors_24h || 0));
-    tOutbox.update(nf.format(d.outbox_pending || 0), d.outbox_dropped ? nf.format(d.outbox_dropped) + " event dibuang SDK" : "event belum terkirim");
+    tOutbox.update(nf.format(d.outbox_pending || 0), d.outbox_dropped ? nf.format(d.outbox_dropped) + " event terpaksa dibuang aplikasi" : "event belum terkirim");
+    // Uptime comes with heartbeats; without them the tile would only say "—".
+    tUptime.hidden = !d.uptime_s;
     tUptime.update(fmtDuration(d.uptime_s));
 
     const set = (k, v) => { info[k].classList.remove("skeleton-text"); setText(info[k], v); };
@@ -104,18 +123,24 @@ export function mount(root, params, ctx) {
     setText(seenAbs, d.last_seen ? "(" + fmtTime(d.last_seen) + ")" : "");
     set("hb", fmtTime(d.last_heartbeat_at));
     set("ev", fmtTime(d.last_event_at));
-    set("platform", platformLabel(d.platform) || "—");
-    set("transport", transportLabel(d.transport) || "—");
-    set("app", d.app_version || "—");
-    set("sdk", d.sdk_version || "—");
-    set("addr", d.remote_addr || "—");
-    set("pos", d.pos || "—");
+    // Rows this gate never fills (hardware link on a non-Tongbao gate, SDK
+    // version without heartbeats…) are left out instead of showing "—".
+    const opt = (k, v) => { set(k, v || ""); rows[k].hidden = !v; };
+    opt("hb", d.last_heartbeat_at ? fmtTime(d.last_heartbeat_at) : "");
+    opt("kind", app ? kindLabel(d.kind) : "");
+    opt("platform", platformLabel(d.platform));
+    opt("transport", transportLabel(d.transport));
+    opt("app", d.app_version);
+    opt("sdk", d.sdk_version);
+    opt("addr", d.remote_addr);
+    opt("pos", d.pos);
 
-    chart.update(data.hourly_24h || []);
+    chart.update(sinceReset(data.hourly_24h || []));
     const k = JSON.stringify(data.summary_24h || []);
     if (k !== summaryKey) {
       summaryKey = k;
       summaryBox.replaceChildren(summaryTable(data.summary_24h || [], d.device_id));
+      topCodes.replaceChildren(distribution(data.summary_24h || [], d.device_id));
       renderNoisy(data.summary_24h || []);
     }
     const ik = JSON.stringify((data.incidents || []).map((i) => [i.id, i.count, i.last_at, i.resolved_at]));
@@ -139,10 +164,10 @@ export function mount(root, params, ctx) {
     if (!show) return;
     noisy.replaceChildren(
       h("b", { text: "Event paling berisik: " }),
-      `${eventLabel(top.event)} (${top.event}) ${nf.format(top.count)}× dalam 24 jam — ${Math.round(100 * top.count / total)} % dari semua event gate ini. `,
+      `${eventLabel(top.event)} (${top.event}) ${nf.format(top.count)}× ${dayPhrase()} — ${Math.round(100 * top.count / total)} % dari semua event gate ini. `,
       top.event.startsWith("LOG_")
-        ? "Ini log aplikasi yang diteruskan apa adanya; minta developer mengubahnya menjadi satu event terstruktur per transisi (lihat docs/prompt-integrasi-gateout.md)."
-        : "Periksa apakah Cashless mengirim ulang kondisi yang sama setiap siklus.");
+        ? "Ini catatan log mentah dari aplikasi Cashless, belum tentu gangguan. Minta developer aplikasi Cashless mengirimnya sebagai satu laporan saat masalah muncul dan satu saat pulih, supaya timeline mudah dibaca."
+        : "Cashless melaporkan hal yang sama berulang kali. Cek di gate apakah masalahnya memang terus terjadi.");
   }
 
   const poller = new Poller(async (signal) => {
@@ -155,6 +180,27 @@ export function mount(root, params, ctx) {
   }, { interval: INTERVAL, onData: apply, onAuthError: ctx.onAuthError }).start();
 
   return { poller, destroy: () => { poller.stop(); events.destroy(); } };
+}
+
+// distribution shows the top error codes as shares of the day's events,
+// like the tag breakdown beside an issue: label, count, and a bar.
+function distribution(rows, deviceId) {
+  if (!rows.length) return h("p", { class: "muted small", text: `Tidak ada error ${dayPhrase()}.` });
+  const total = rows.reduce((n, r) => n + r.count, 0);
+  const top = [...rows].sort((a, b) => b.count - a.count).slice(0, 5);
+  const rest = total - top.reduce((n, r) => n + r.count, 0);
+  const item = (label, count, href, sev) => {
+    const pct = Math.round((100 * count) / total);
+    return h("li", {},
+      h("div", { class: "dist-row" },
+        href ? h("a", { class: "dist-link", href, text: label }) : h("span", { text: label }),
+        h("span", { class: "dist-n", text: `${nf.format(count)} · ${pct} %` })),
+      h("div", { class: "dist-bar", "aria-hidden": "true" }, h("span", { class: "sev-fill " + (sev || ""), style: `width:${Math.max(2, pct)}%` })));
+  };
+  return h("ul", { class: "dist-list" },
+    top.map((r) => item(eventLabel(r.event), r.count,
+      "#/events?device_id=" + encodeURIComponent(deviceId) + "&error_code=" + encodeURIComponent(r.error_code), r.severity)),
+    rest > 0 ? item("Lainnya", rest, null, "") : null);
 }
 
 // incidentTable lists a gate's incidents newest first: when, how long,
@@ -196,7 +242,7 @@ function historyTable(rows) {
 }
 
 function summaryTable(rows, deviceId) {
-  if (!rows.length) return h("p", { class: "muted", text: "Tidak ada event dalam 24 jam terakhir." });
+  if (!rows.length) return h("p", { class: "muted", text: `Tidak ada event ${dayPhrase()}.` });
   return h("table", {},
     h("thead", {}, h("tr", {}, ["Masalah", "Kode", "Severity", "Jumlah", "Terakhir"].map((t, i) => h("th", { scope: "col", class: i === 3 ? "num" : null, text: t })))),
     h("tbody", {}, rows.map((r) => h("tr", {},

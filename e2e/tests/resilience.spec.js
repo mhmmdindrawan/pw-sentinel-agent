@@ -18,7 +18,7 @@ test("server going away keeps the data on screen and recovers by itself", async 
   await expect(banner).toContainText("data terakhir");
   // The dashboard is still fully there.
   await expect(card(page, "STI-G02-POS01")).toBeVisible();
-  await expect(page.locator(".tile .value").first()).toHaveText("8");
+  await expect(page.locator(".tile .value").first()).toHaveText("11");
 
   // After two missed intervals the header says the data is old.
   await page.clock.fastForward("00:31");

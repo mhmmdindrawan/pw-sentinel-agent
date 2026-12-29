@@ -6,7 +6,7 @@
 // Usage:
 //
 //	sentinel-agent [-config config.yaml]                  run the agent
-//	sentinel-agent device add -id ID -location L -gate G [-pos P]
+//	sentinel-agent device add -id ID -location L -gate G [-pos P] [-kind web|server|desktop|mobile|service]
 //	sentinel-agent device list   [-config config.yaml]        static + enrolled
 //	sentinel-agent device revoke -id ID [-config config.yaml]  remove an enrolled kiosk
 //	sentinel-agent backup -out FILE [-config config.yaml]      copy the database while running
@@ -158,6 +158,8 @@ func serve() {
 		zone, _ := time.Now().In(loc).Zone()
 		go runDailyReset(ctx, db, h, m, loc)
 		log.Printf("retention: monitoring data is wiped daily at %02d:%02d %s (kiosk registrations and users are kept)", h, m, zone)
+	} else {
+		log.Printf("retention: events are kept %d days (database capped at %d MB)", cfg.Retention.Days, cfg.Retention.MaxDBMB)
 	}
 	go srv.RunStatusTracker(ctx, 30*time.Second)
 	go srv.RunSquelchFlusher(ctx, time.Minute)
@@ -347,13 +349,14 @@ func runDevice(args []string) int {
 	location := fs.String("location", "", "location code, e.g. STI")
 	gate := fs.String("gate", "", "gate code, e.g. G01")
 	pos := fs.String("pos", "", "optional POS label, e.g. POS01")
+	kind := fs.String("kind", "", "kiosk (default), web, server, desktop, mobile or service; anything but kiosk is listed under Aplikasi")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
 
 	switch args[0] {
 	case "add":
-		token, err := devices.AddDevice(*path, *id, *location, *gate, *pos)
+		token, err := devices.AddDevice(*path, *id, *location, *gate, *pos, *kind)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 1
@@ -388,7 +391,7 @@ func runDevice(args []string) int {
 			if e.Enrolled {
 				src = "enrolled"
 			}
-			fmt.Printf("%-24s %-6s %-5s %-8s %s\n", e.DeviceID, e.Location, e.Gate, e.POS, src)
+			fmt.Printf("%-24s %-6s %-8s %-8s %-8s %s\n", e.DeviceID, e.Location, e.Gate, e.POS, e.Kind, src)
 		}
 		return 0
 	case "revoke":

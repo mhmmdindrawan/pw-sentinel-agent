@@ -16,7 +16,8 @@ Yang dilakukan:
   2. Cek drive: harus disk internal (Fixed) berformat NTFS, bukan USB,
      bukan folder jaringan.
   3. Salin binary, registry.yaml, config.yaml ke folder pemasangan.
-  4. Isi config.yaml: kode, nama, listen_addr, public_url, session_secret.
+  4. Isi config.yaml: kode, nama, listen_addr, public_url, session_secret,
+     retensi log (bawaan 30 hari).
   5. Buat site.key (kunci lokasi) dan akun admin & teknisi kalau belum ada.
   6. Buka firewall port 8787 hanya untuk jaringan Tailscale (100.64.0.0/10).
   7. Pasang task terjadwal "ParkwaysSentinel" (akun SYSTEM, saat PC menyala)
@@ -111,6 +112,16 @@ function Set-Cfg([string]$key, [string]$val) {
   if (-not $rx.IsMatch($t)) { Die "kunci '$key' tidak ada di $($script:CfgPath)" }
   $v = $val.Replace("\", "\\").Replace("`"", "\`"")
   $line = "  ${key}: `"$v`""
+  $t = $rx.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $line }, 1)
+  [IO.File]::WriteAllText($script:CfgPath, $t, $Utf8)
+}
+
+function Set-CfgNum([string]$key, [string]$val) {   # angka tanpa tanda kutip
+  if ($val -notmatch "^[0-9]+$") { Die "nilai '$key' harus angka: $val" }
+  $t = [IO.File]::ReadAllText($script:CfgPath)
+  $rx = New-Object System.Text.RegularExpressions.Regex ("(?m)^  " + [regex]::Escape($key) + ":[^\r\n]*")
+  if (-not $rx.IsMatch($t)) { Die "kunci '$key' tidak ada di $($script:CfgPath)" }
+  $line = "  ${key}: $val"
   $t = $rx.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $line }, 1)
   [IO.File]::WriteAllText($script:CfgPath, $t, $Utf8)
 }
@@ -346,6 +357,14 @@ try {
     Set-Cfg "session_secret" (New-Hex 32)
     Info "session_secret dibuat (login dashboard tidak hilang saat restart)"
   }
+  # Log disimpan N hari (bawaan 30), tidak lagi dihapus setiap jam 02.00.
+  # Ubah lewat env: $env:SENTINEL_RETENTION_DAYS = "60"; $env:SENTINEL_MAX_DB_MB = "2048"
+  $RetDays = if ($env:SENTINEL_RETENTION_DAYS) { $env:SENTINEL_RETENTION_DAYS } else { "30" }
+  $RetMb = if ($env:SENTINEL_MAX_DB_MB) { $env:SENTINEL_MAX_DB_MB } else { "1024" }
+  Set-Cfg "daily_reset_at" ""
+  Set-CfgNum "days" $RetDays
+  Set-CfgNum "max_db_mb" $RetMb
+  Info "Log disimpan $RetDays hari (batas database $RetMb MB)"
 
   # --- Kunci lokasi ---
   if (-not (Test-Path $siteKey) -or -not "$(Get-Content $siteKey -TotalCount 1)".Trim()) {

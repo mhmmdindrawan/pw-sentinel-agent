@@ -58,6 +58,7 @@ func Open(dbPath string) (*Store, error) {
 		{"device_state", "platform", "TEXT"},
 		{"device_state", "name", "TEXT"},
 		{"device_state", "transport", "TEXT"},
+		{"devices", "kind", "TEXT"},
 	} {
 		if err := ensureColumn(db, m.table, m.column, m.typ); err != nil {
 			db.Close()

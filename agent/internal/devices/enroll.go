@@ -34,7 +34,11 @@ func NewToken() (string, error) {
 // devices.yaml and returns the token. It appends text rather than
 // re-marshalling, so operator comments in the file survive. The result is
 // re-parsed before it replaces the original, and the file stays 0600.
-func AddDevice(path, deviceID, location, gate, pos string) (string, error) {
+func AddDevice(path, deviceID, location, gate, pos, kind string) (string, error) {
+	kind, okKind := NormalizeKind(kind)
+	if !okKind {
+		return "", fmt.Errorf("unknown kind (one of %s)", strings.Join(Kinds, ", "))
+	}
 	location = strings.ToUpper(strings.TrimSpace(location))
 	gate = strings.ToUpper(strings.TrimSpace(gate))
 	pos = strings.TrimSpace(pos)
@@ -79,6 +83,9 @@ func AddDevice(path, deviceID, location, gate, pos string) (string, error) {
 	content += fmt.Sprintf("\n  %s:\n    location: %s\n    gate: %s\n", deviceID, location, gate)
 	if pos != "" {
 		content += fmt.Sprintf("    pos: %s\n", pos)
+	}
+	if kind != KindKiosk {
+		content += fmt.Sprintf("    kind: %s\n", kind)
 	}
 	content += fmt.Sprintf("    token: \"%s\"\n", token)
 

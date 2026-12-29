@@ -797,6 +797,42 @@ func TestHeartbeatMovesEnrolledDeviceNotStatic(t *testing.T) {
 	}
 }
 
+// An application (web backend, server job, desktop/mobile app) enrolls with
+// a kind; the fleet carries it so the dashboard lists it under Aplikasi.
+// Kiosks and old clients that send no kind stay "kiosk", a bad kind is
+// refused, and a heartbeat can change the kind of an enrolled device.
+func TestEnrollKind(t *testing.T) {
+	e := newTestServer(t)
+	enableEnroll(e)
+	key := "site-key-0123456789abcdef"
+	if code, out := enroll(t, e, map[string]any{"site_key": key, "device_id": "PCC-WEB-01", "gate": "webadm", "kind": "Web"}); code != http.StatusCreated || out["kind"] != "web" {
+		t.Fatalf("enroll web: %d %v", code, out)
+	}
+	if code, _ := enroll(t, e, map[string]any{"site_key": key, "device_id": "PCC-X", "gate": "X", "kind": "fridge"}); code != http.StatusBadRequest {
+		t.Fatalf("bad kind: %d", code)
+	}
+	_, out := enroll(t, e, map[string]any{"site_key": key, "device_id": "PCC-API-01", "gate": "PAYAPI"})
+	f := e.fleet(t)
+	if f["PCC-WEB-01"].Kind != "web" || f["PCC-API-01"].Kind != "kiosk" || f["TST-G01"].Kind != "kiosk" {
+		t.Fatalf("kinds: %q %q %q", f["PCC-WEB-01"].Kind, f["PCC-API-01"].Kind, f["TST-G01"].Kind)
+	}
+
+	// Heartbeat with only a kind: gate stays, kind moves, and it persists.
+	tok := out["token"].(string)
+	if rec := e.do(http.MethodPost, "/v1/heartbeat", tok, map[string]any{"device_id": "PCC-API-01", "kind": "server"}); rec.Code != http.StatusOK {
+		t.Fatalf("heartbeat: %d", rec.Code)
+	}
+	if d := e.fleet(t)["PCC-API-01"]; d.Kind != "server" || d.Gate != "PAYAPI" {
+		t.Fatalf("after heartbeat: %+v", d)
+	}
+	enrolled, _, _ := e.db.EnrolledDevices()
+	for _, en := range enrolled {
+		if en.DeviceID == "PCC-API-01" && en.Kind != "server" {
+			t.Fatalf("not persisted: %+v", en)
+		}
+	}
+}
+
 // A kiosk repeating the same event in a loop gets its first N stored and
 // the rest of the hour as one summary; other events are unaffected.
 func TestSquelchCollapsesRepeats(t *testing.T) {
@@ -918,5 +954,30 @@ func TestSquelchedEventsKeepGateOnline(t *testing.T) {
 	}
 	if want := e.now.UTC().Format(time.RFC3339); d.LastSeen != want {
 		t.Fatalf("last_seen = %s, want %s", d.LastSeen, want)
+	}
+}
+
+// The dashboard labels its windows from the retention settings it gets at
+// sign-in: with a daily reset there is no "7 days" to show.
+func TestMeCarriesRetention(t *testing.T) {
+	e := newTestServer(t)
+	e.s.cfg.Retention.DailyResetAt = "02:00"
+	e.s.cfg.Retention.Days = 30
+	type me struct {
+		Retention struct {
+			DailyResetAt string `json:"daily_reset_at"`
+			Days         int    `json:"days"`
+		} `json:"retention"`
+	}
+	rec := e.do(http.MethodPost, "/v1/auth/login", "", map[string]string{"username": testUser, "password": testPass})
+	var got me
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Retention.DailyResetAt != "02:00" || got.Retention.Days != 30 {
+		t.Fatalf("login body %s (err %v)", rec.Body.String(), err)
+	}
+	e.s.cfg.Retention.DailyResetAt = ""
+	got = me{}
+	e.get(t, "/v1/auth/me", &got)
+	if got.Retention.DailyResetAt != "" || got.Retention.Days != 30 {
+		t.Fatalf("me without daily reset: %+v", got)
 	}
 }

@@ -8,6 +8,7 @@ import { h } from "./core/dom.js";
 import { api, AuthError } from "./core/api.js";
 import { connection } from "./core/connection.js";
 import { mountBanner } from "./ui/banner.js";
+import { setRetention } from "./core/period.js";
 import { typeLoop } from "./core/typing.js";
 import * as login from "./views/login.js";
 import * as fleet from "./views/fleet.js";
@@ -72,7 +73,15 @@ function showUnreachable() {
     h("button", { type: "button", class: "btn primary", text: "Coba lagi", onclick: route })));
 }
 
-async function route() {
+// prevHash is the dashboard page the user came from, including filters the
+// event list wrote with replaceState; views use it for their "← …" link.
+let prevHash = "";
+
+async function route(ev) {
+  if (ev && ev.oldURL) {
+    const i = ev.oldURL.indexOf("#");
+    prevHash = i >= 0 ? ev.oldURL.slice(i) : "#/";
+  }
   unmount();
   if (!me) {
     try {
@@ -84,6 +93,7 @@ async function route() {
   }
   topbar.hidden = false;
   whoName.textContent = me.username;
+  setRetention(me.retention);
 
   const { path, query } = parseHash();
   let r = ROUTES[ROUTES.length - 1];
@@ -99,7 +109,7 @@ async function route() {
   });
   document.title = r.title + " — Parkways Sentinel";
   const params = Object.assign({}, query, r.params && m ? r.params(m) : {});
-  current = r.view.mount(main, params, { onAuthError });
+  current = r.view.mount(main, params, { onAuthError, from: prevHash });
   banner.setRetry(() => current && current.poller && current.poller.refresh());
 
   window.scrollTo(0, 0);

@@ -70,7 +70,8 @@ CREATE TABLE IF NOT EXISTS devices (
     pos         TEXT,
     token_hash  TEXT NOT NULL UNIQUE,
     enrolled_at TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
+    updated_at  TEXT NOT NULL,
+    kind        TEXT  -- kiosk (NULL = kiosk), web, server, desktop, mobile, service
 );
 
 -- One row per liveness change (ONLINE/STALE/DOWN), written by the status

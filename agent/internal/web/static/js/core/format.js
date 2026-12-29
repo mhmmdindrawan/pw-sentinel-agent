@@ -50,6 +50,13 @@ export const TRANSPORT_TEXT = { mqtt: "MQTT", tcp: "TCP" };
 
 // statusLabel is what a gate's badge says: liveness when it isn't simply
 // online, otherwise the health colour.
+// gateName is the gate's own name when it adds something to its code:
+// a kiosk that typed its code again as the name ("1" for gate 1) has none.
+export function gateName(d) {
+  const n = (d.name || "").trim();
+  return n && n.toLowerCase() !== String(d.gate || "").trim().toLowerCase() ? n : "";
+}
+
 export function statusLabel(d) {
   return d.status === "ONLINE" ? COLOR_TEXT[d.color] : STATUS_TEXT[d.status] || d.status;
 }
@@ -77,6 +84,16 @@ export function fmtBytes(n) {
 export function fmtVersion(v) {
   if (!v) return "";
   return /^v\d/i.test(v) ? v : "v" + v;
+}
+
+// Device kinds: a kiosk is a gate machine; the rest are applications that
+// report through a Sentinel SDK and are listed under "Aplikasi".
+const KIND_TEXT = { web: "Web", server: "Server", desktop: "Desktop", mobile: "Mobile", service: "Layanan" };
+export function isApp(d) {
+  return !!d.kind && d.kind !== "kiosk";
+}
+export function kindLabel(k) {
+  return KIND_TEXT[k] || "";
 }
 
 export function platformLabel(p) {

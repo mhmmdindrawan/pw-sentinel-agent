@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"parkways-sentinel/agent/internal/devices"
 	"parkways-sentinel/agent/internal/model"
 	"parkways-sentinel/agent/internal/status"
 )
@@ -64,6 +65,7 @@ func (s *Server) Fleet(now time.Time) ([]model.FleetDevice, error) {
 			Location:         d.Location,
 			Gate:             d.Gate,
 			POS:              d.POS,
+			Kind:             kindOf(d),
 			Status:           string(live),
 			Color:            string(status.GateColor(live, es.WorstRecent, st.OutboxPending)),
 			LastSeen:         lastSeen,
@@ -82,6 +84,14 @@ func (s *Server) Fleet(now time.Time) ([]model.FleetDevice, error) {
 		return status.ColorRank(status.Color(out[i].Color)) < status.ColorRank(status.Color(out[j].Color))
 	})
 	return out, nil
+}
+
+// kindOf is the device's kind, kiosk for entries built before kinds existed.
+func kindOf(d devices.Entry) string {
+	if d.Kind == "" {
+		return devices.KindKiosk
+	}
+	return d.Kind
 }
 
 // latest returns the later of two RFC3339 UTC timestamps ("" = never).
@@ -111,6 +121,11 @@ func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	hourly, err := s.db.HourlyErrorsAll(now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	th, window := s.thresholds()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"generated_at": now.Format(time.RFC3339),
@@ -123,6 +138,8 @@ func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
 		"site":         s.siteInfo(),
 		"agent":        s.agentInfo(),
 		"devices":      fleet,
+		"hourly_24h":   hourly,
+		"hourly_start": now.Truncate(time.Hour).Add(-23 * time.Hour).Format("2006-01-02T15"),
 		"unmapped_24h": unmapped,
 	})
 }

@@ -51,6 +51,22 @@ type gate struct {
 	recent      []string // events in the last few minutes (drive the colour)
 	noisy       float64  // relative amount of 30-day history
 	platform    string   // "tongbao" (MQTT + Lubuntu ARM), "windows", "linux"
+	kind        string   // "" = kiosk; web/server/desktop = an application (SDK)
+}
+
+// pos and version tell kiosks (POS01, Cashless 3.1.4) from applications.
+func (g gate) pos() string {
+	if g.kind != "" {
+		return ""
+	}
+	return "POS01"
+}
+
+func (g gate) version() string {
+	if g.kind != "" {
+		return "2.4.0"
+	}
+	return "3.1.4"
 }
 
 func fixture(n int) []gate {
@@ -66,6 +82,11 @@ func fixture(n int) []gate {
 			{id: "STI-G06-POS01", location: "STI", gate: "G06", name: "Gate VIP", live: true, noisy: 0.2},
 			{id: "LBI-G01-POS01", location: "LBI", gate: "G01", name: "Gate Utama", live: true, noisy: 0.6},
 			{id: "LBI-G02-POS01", location: "LBI", gate: "G02", name: "Gate Belakang", lastSeenAgo: -1},
+			// Applications reporting through a Sentinel SDK (Aplikasi section).
+			{id: "STI-WEBADM-01", location: "STI", gate: "WEBADM", name: "Dashboard Admin", kind: "web", platform: "node", live: true, noisy: 0.6},
+			{id: "STI-PAYAPI-01", location: "STI", gate: "PAYAPI", name: "API Pembayaran", kind: "server", platform: "php", live: true, noisy: 1.2,
+				recent: []string{"HTTP_SERVER_ERROR"}},
+			{id: "STI-KASIR-01", location: "STI", gate: "KASIR", name: "Kasir Loket", kind: "desktop", platform: "windows", lastSeenAgo: 6 * time.Minute, noisy: 0.3},
 		}
 	}
 	// Performance fixture: n gates spread over locations of 10 gates each.
@@ -97,6 +118,14 @@ var historyEvents = []struct {
 	{"MQTT_DISCONNECTED", 3}, {"INSUFFICIENT_BALANCE", 4}, {"PRINT_FAILED", 1}, {"APP_STARTED", 1},
 }
 
+// appHistoryEvents is what an application (not a kiosk) reports.
+var appHistoryEvents = []struct {
+	name string
+	w    int
+}{
+	{"HTTP_TIMEOUT", 4}, {"HTTP_SERVER_ERROR", 3}, {"DATABASE_ERROR", 1}, {"APP_EXCEPTION", 1}, {"APP_STARTED", 1},
+}
+
 var messages = map[string]string{
 	"READER_DISCONNECTED":  "reader tidak terdeteksi di /dev/ttyUSB0",
 	"READER_NOT_READY":     "reader tidak merespon status poll",
@@ -107,6 +136,8 @@ var messages = map[string]string{
 	"PRINT_FAILED":         "printer kehabisan kertas",
 	"APP_STARTED":          "aplikasi dimulai",
 	"APP_EXCEPTION":        "TypeError: unsupported operand type(s) for -: 'NoneType' and 'int'",
+	"HTTP_SERVER_ERROR":    "GET /api/transaksi 502 Bad Gateway",
+	"DATABASE_ERROR":       "koneksi ke database terputus (ECONNRESET)",
 }
 
 // stacks holds the traceback for events that carry one (frames only).
@@ -184,7 +215,13 @@ retention:
 	var devs strings.Builder
 	devs.WriteString("devices:\n")
 	for _, g := range gates {
-		fmt.Fprintf(&devs, "  %s:\n    location: %s\n    gate: %s\n    pos: POS01\n    token: \"demo-token-%s\"\n", g.id, g.location, g.gate, g.id)
+		fmt.Fprintf(&devs, "  %s:\n    location: %s\n    gate: %s\n", g.id, g.location, g.gate)
+		if g.kind != "" {
+			fmt.Fprintf(&devs, "    kind: %s\n", g.kind)
+		} else {
+			devs.WriteString("    pos: POS01\n")
+		}
+		fmt.Fprintf(&devs, "    token: \"demo-token-%s\"\n", g.id)
 	}
 	if err := write("devices.yaml", devs.String()); err != nil {
 		return err
@@ -212,19 +249,23 @@ retention:
 	}
 	rng := rand.New(rand.NewSource(7))
 	var all []ev
-	total := 0
-	for _, w := range historyEvents {
-		total += w.w
-	}
-	pick := func() string {
+	pick := func(g gate) string {
+		list := historyEvents
+		if g.kind != "" {
+			list = appHistoryEvents
+		}
+		total := 0
+		for _, w := range list {
+			total += w.w
+		}
 		r := rng.Intn(total)
-		for _, w := range historyEvents {
+		for _, w := range list {
 			if r < w.w {
 				return w.name
 			}
 			r -= w.w
 		}
-		return historyEvents[0].name
+		return list[0].name
 	}
 	for _, g := range gates {
 		if g.lastSeenAgo < 0 {
@@ -237,7 +278,7 @@ retention:
 			if now.Sub(at) < 15*time.Minute {
 				at = at.Add(-15 * time.Minute) // keep the recent window for g.recent only
 			}
-			all = append(all, ev{g, pick(), at})
+			all = append(all, ev{g, pick(g), at})
 		}
 		for i, name := range g.recent {
 			all = append(all, ev{g, name, now.Add(-time.Duration(len(g.recent)-i) * time.Minute)})
@@ -253,14 +294,14 @@ retention:
 		ts := e.at.Format(time.RFC3339)
 		if _, err := db.InsertEvent(model.StoredEvent{
 			DeviceID: e.g.id, EventID: fmt.Sprintf("demo-%d", i), OccurredAt: ts,
-			Location: e.g.location, Gate: e.g.gate, POS: "POS01", Device: deviceFor(e.name),
+			Location: e.g.location, Gate: e.g.gate, POS: e.g.pos(), Device: deviceFor(e.name),
 			Category: entry.Category, ErrorCode: registry.ErrorCode(e.g.location, e.g.gate, entry),
-			Event: e.name, Severity: entry.Severity, Message: messages[e.name], AppVersion: "3.1.4",
+			Event: e.name, Severity: entry.Severity, Message: messages[e.name], AppVersion: e.g.version(),
 			ReceivedAt: ts, Stack: stacks[e.name],
 		}); err != nil {
 			return err
 		}
-		if err := db.TouchEventSeen(e.g.id, ts, "3.1.4"); err != nil {
+		if err := db.TouchEventSeen(e.g.id, ts, e.g.version()); err != nil {
 			return err
 		}
 	}
@@ -271,7 +312,7 @@ retention:
 		}
 		if err := db.UpsertHeartbeat(model.DeviceState{
 			DeviceID: g.id, LastHeartbeatAt: now.Add(-g.lastSeenAgo).Format(time.RFC3339),
-			AppVersion: "3.1.4", SDKVersion: "0.3.0", UptimeS: 3600*9 + 120, OutboxPending: g.outbox,
+			AppVersion: g.version(), SDKVersion: "0.3.0", UptimeS: 3600*9 + 120, OutboxPending: g.outbox,
 			RemoteAddr: "100.101.0.10", Platform: platformFor(g), Name: g.name,
 		}); err != nil {
 			return err
@@ -305,7 +346,11 @@ retention:
 		// (seeded first: an open incident absorbs whatever is attached next).
 		if g.live && g.noisy > 0.4 {
 			y := now.Add(-26 * time.Hour)
-			if _, _, err := db.AttachToIncident(g.id, g.location, g.gate, "READER_DISCONNECTED", "HIGH", y); err != nil {
+			past := "READER_DISCONNECTED"
+			if g.kind != "" {
+				past = "DATABASE_ERROR"
+			}
+			if _, _, err := db.AttachToIncident(g.id, g.location, g.gate, past, "HIGH", y); err != nil {
 				return err
 			}
 			if _, err := db.ResolveQuietIncidents(y.Add(40*time.Minute), 10*time.Minute, nil); err != nil {
@@ -353,7 +398,7 @@ func runHeartbeats(base string, gates []gate) {
 			if !g.live {
 				continue
 			}
-			body, _ := json.Marshal(map[string]any{"device_id": g.id, "app_version": "3.1.4", "sdk_version": "0.3.0",
+			body, _ := json.Marshal(map[string]any{"device_id": g.id, "app_version": g.version(), "sdk_version": "0.3.0", "kind": g.kind,
 				"uptime_s": 3600 * 9, "outbox_pending": g.outbox, "platform": platformFor(g)})
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/heartbeat", bytes.NewReader(body))
 			req.Header.Set("Authorization", "Bearer demo-token-"+g.id)

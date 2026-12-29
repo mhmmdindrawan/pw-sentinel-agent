@@ -18,7 +18,8 @@
 #   2. Salin binary + registry.yaml + config.yaml dari folder skrip ini (atau
 #      dari repo: build terbaru di dist/). Versi baru menggantikan yang lama.
 #   3. Isi config.yaml: site.code, site.name, listen_addr, public_url,
-#      session_secret (dibuat sekali kalau masih kosong).
+#      session_secret (dibuat sekali kalau masih kosong), retensi log 30 hari
+#      (SENTINEL_RETENTION_DAYS / SENTINEL_MAX_DB_MB untuk mengubah).
 #   4. Buat site.key (kunci lokasi) kalau belum ada.
 #   5. Buat akun dashboard standar admin & teknisi kalau belum ada.
 #   6. Pasang & nyalakan systemd --user service `sentinel`, yang setiap start
@@ -84,6 +85,11 @@ cfg_set() { # cfg_set key value  (key di-indent 2 spasi, unik di config.yaml)
   grep -q "^  $1:" "$CFG" || die "kunci '$1' tidak ada di $CFG"
   local v; v="$(printf '%s' "$2" | sed 's/[\\&|]/\\&/g')"
   sed -i "s|^  $1:.*|  $1: \"$v\"|" "$CFG"
+}
+cfg_num() { # cfg_num key angka  (tanpa tanda kutip, untuk nilai angka)
+  grep -q "^  $1:" "$CFG" || die "kunci '$1' tidak ada di $CFG"
+  [[ "$2" =~ ^[0-9]+$ ]] || die "nilai '$1' harus angka: $2"
+  sed -i "s|^  $1:.*|  $1: $2|" "$CFG"
 }
 
 sync_ip() { # sync_ip percobaan [port]  (tanpa port: pakai port di config)
@@ -261,6 +267,14 @@ if [ -z "$(cfg_get session_secret)" ]; then
   cfg_set session_secret "$(openssl rand -hex 32)"
   info "session_secret dibuat (login dashboard tidak hilang saat restart)"
 fi
+
+# Log disimpan N hari (bawaan 30), tidak lagi dihapus setiap jam 02.00.
+# Ubah lewat env: SENTINEL_RETENTION_DAYS=60 SENTINEL_MAX_DB_MB=2048 bash setup-lokasi.sh
+RET_DAYS="${SENTINEL_RETENTION_DAYS:-30}" RET_MB="${SENTINEL_MAX_DB_MB:-1024}"
+cfg_set daily_reset_at ""
+cfg_num days "$RET_DAYS"
+cfg_num max_db_mb "$RET_MB"
+info "Log disimpan $RET_DAYS hari (batas database $RET_MB MB)"
 
 # --- Kunci lokasi -----------------------------------------------------------
 

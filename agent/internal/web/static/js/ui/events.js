@@ -3,7 +3,7 @@
 //
 // - Every filter change cancels the previous request; a late response for an
 //   old filter can never overwrite a newer one (api.latest).
-// - Text inputs are debounced; filters can be mirrored into the URL hash so
+// - Lokasi and Gate are dropdowns of known gates; the code input is debounced; filters can be mirrored into the URL hash so
 //   a view is shareable and Back restores it.
 // - Rows expand through a real <button aria-expanded>, so keyboard works.
 // - A failed load keeps the rows already shown and offers a retry.
@@ -11,17 +11,18 @@
 import { h, setText, debounce } from "../core/dom.js";
 import { api, latest, isAbort, AuthError } from "../core/api.js";
 import { connection } from "../core/connection.js";
-import { fmtTime, fmtShort, eventLabel, shortCode } from "../core/format.js";
+import { fmtTime, fmtShort, eventLabel, shortCode, gateName } from "../core/format.js";
 import { agoEl } from "../core/ticker.js";
 import { sevBadge } from "./badges.js";
+import { ranges, defaultRange, rangeOf, sinceFor } from "../core/period.js";
 
-export const RANGES = [["1h", "1 jam", 3600], ["24h", "24 jam", 86400], ["7d", "7 hari", 7 * 86400], ["30d", "30 hari", 30 * 86400]];
 const FILTER_KEYS = ["range", "severity", "location", "device_id", "error_code"];
-const DEFAULTS = { range: "24h", severity: "", location: "", device_id: "", error_code: "" };
 const PAGE = 100;
 
 export function eventList({ fixed = {}, showDevice = false, params = {}, syncUrl = false, onAuthError }) {
+  const DEFAULTS = { range: defaultRange(), severity: "", location: "", device_id: "", error_code: "" };
   const f = Object.assign({}, DEFAULTS, pickFilters(params), fixed);
+  f.range = rangeOf(f.range);
   let oldestId = 0;
   let newestAt = "";
   let rowCount = 0;
@@ -39,8 +40,7 @@ export function eventList({ fixed = {}, showDevice = false, params = {}, syncUrl
   const fetchPage = latest((signal, reset) => {
     const p = new URLSearchParams();
     for (const k of ["device_id", "location", "error_code", "severity"]) if (f[k]) p.set(k, f[k]);
-    const sec = (RANGES.find((r) => r[0] === f.range) || RANGES[1])[2];
-    p.set("since", new Date(Date.now() - sec * 1000).toISOString().replace(/\.\d+Z$/, "Z"));
+    p.set("since", sinceFor(f.range));
     p.set("limit", String(PAGE));
     if (!reset && oldestId) p.set("before_id", oldestId);
     return api("/v1/events?" + p, { signal });
@@ -97,7 +97,7 @@ export function eventList({ fixed = {}, showDevice = false, params = {}, syncUrl
     return el;
   };
   const text = (key, label, placeholder) => {
-    const el = h("input", { type: "search", placeholder, value: f[key], "aria-label": label, autocomplete: "off", spellcheck: "false" });
+    const el = h("input", { type: "search", class: "search", placeholder, value: f[key], "aria-label": label, autocomplete: "off", spellcheck: "false" });
     el.addEventListener("input", debounce(() => {
       const v = el.value.trim();
       if (v !== f[key]) { f[key] = v; changed(); }
@@ -105,12 +105,55 @@ export function eventList({ fixed = {}, showDevice = false, params = {}, syncUrl
     return el;
   };
 
+  // Lokasi and Gate are picked from the gates this agent knows, so nobody
+  // has to type a device_id exactly. A value from the URL that is not (or
+  // not yet) in that list stays selected under its raw name.
+  const locSel = "location" in fixed || "device_id" in fixed ? null : h("select", { "aria-label": "Lokasi" });
+  const gateSel = "device_id" in fixed ? null : h("select", { "aria-label": "Gate" });
+  let gates = [];
+  const option = (v, t) => h("option", { value: v, text: t });
+  function fillPickers() {
+    if (locSel) {
+      const locs = [...new Set(gates.map((g) => g.location))].sort();
+      if (f.location && !locs.includes(f.location)) locs.push(f.location);
+      locSel.replaceChildren(option("", "Semua lokasi"),
+        ...locs.map((l) => option(l, l === "UNMAPPED" ? "UNMAPPED (device_id tidak cocok)" : l)));
+      locSel.value = f.location;
+      // One site per agent is the norm: a single choice is no choice.
+      locSel.hidden = locs.length < 2 && !f.location;
+    }
+    if (gateSel) {
+      const shown = gates.filter((g) => !f.location || g.location === f.location);
+      const opts = shown.map((g) => option(g.device_id, gateLabel(g)));
+      if (f.device_id && !shown.some((g) => g.device_id === f.device_id)) opts.push(option(f.device_id, f.device_id));
+      gateSel.replaceChildren(option("", "Semua gate"), ...opts);
+      gateSel.value = f.device_id;
+    }
+  }
+  if (locSel) locSel.addEventListener("change", () => {
+    f.location = locSel.value;
+    // A gate from another location would leave the list empty.
+    if (f.device_id && f.location && !gates.some((g) => g.device_id === f.device_id && g.location === f.location)) f.device_id = "";
+    fillPickers();
+    changed();
+  });
+  if (gateSel) gateSel.addEventListener("change", () => { f.device_id = gateSel.value; changed(); });
+  const pickerCtrl = new AbortController();
+  if (locSel || gateSel) {
+    fillPickers();
+    api("/v1/fleet", { signal: pickerCtrl.signal })
+      .then((data) => { gates = (data && data.devices) || []; fillPickers(); })
+      .catch(() => { /* keep "Semua …" plus any value from the URL */ });
+  }
+
+  // The pickers sit joined in one bar, like the page filters of an issue
+  // tracker; the free-text code search follows on its own.
   const controls = h("div", { class: "controls" },
-    select("range", "Rentang waktu", RANGES.map((r) => [r[0], r[1]])),
-    select("severity", "Severity minimum", [["", "Semua severity"], ["LOW", "LOW ke atas"], ["MEDIUM", "MEDIUM ke atas"], ["HIGH", "HIGH ke atas"], ["CRITICAL", "CRITICAL"]]),
-    "location" in fixed || "device_id" in fixed ? null : text("location", "Lokasi", "Lokasi (mis. STI)"),
-    "device_id" in fixed ? null : text("device_id", "Device ID", "Device ID"),
-    text("error_code", "Kode", "Kode (mis. PAY-002 atau STI-G03-PAY-002)"));
+    h("div", { class: "pagefilters" },
+      select("range", "Rentang waktu", ranges().map((r) => [r[0], r[1]])),
+      locSel, gateSel,
+      select("severity", "Severity minimum", [["", "Semua severity"], ["LOW", "LOW ke atas"], ["MEDIUM", "MEDIUM ke atas"], ["HIGH", "HIGH ke atas"], ["CRITICAL", "CRITICAL"]])),
+    text("error_code", "Kode error", "Kode error (mis. PAY-002)"));
 
   const head = ["", "Waktu", showDevice ? "Gate" : null, "Masalah", "Kode", "Severity", "Pesan"].filter((x) => x !== null);
   const el = h("div", { class: "event-list" },
@@ -130,8 +173,15 @@ export function eventList({ fixed = {}, showDevice = false, params = {}, syncUrl
     noticeNewer(lastEventAt) {
       if (lastEventAt && newestAt && lastEventAt > newestAt) newer.hidden = false;
     },
-    destroy: () => fetchPage.cancel(),
+    destroy: () => { fetchPage.cancel(); pickerCtrl.abort(); },
   };
+}
+
+// gateLabel names a gate the way the dashboard shows it, with its
+// device_id for whoever needs to match it against a kiosk config.
+function gateLabel(g) {
+  const nm = gateName(g);
+  return `${g.location} · ${g.gate}${nm ? " " + nm : ""} (${g.device_id})`;
 }
 
 function pickFilters(params) {
@@ -163,7 +213,7 @@ function eventRows(e, showDevice, cols) {
   const coalesced = e.context && e.context.coalesced_count;
   const when = e.occurred_at || e.received_at;
   // Cell classes double as grid areas for the phone card layout (app.css).
-  const row = h("tr", { class: "clickable" },
+  const row = h("tr", { class: "clickable", "data-sev": e.severity || "" },
     h("td", { class: "c-toggle" }, toggle),
     h("td", { class: "c-time" }, h("span", { title: fmtTime(when), text: fmtShort(when) }), " ", agoEl(e.received_at, "muted small ago")),
     showDevice ? h("td", { class: "c-gate" }, h("a", { href: "#/device/" + encodeURIComponent(e.device_id), text: e.location + " " + e.gate })) : null,
@@ -183,7 +233,7 @@ function eventRows(e, showDevice, cols) {
 // Field labels for the detail panel, in display order. Anything else the
 // agent returns (context, stack) gets its own block below the list.
 const FIELDS = [
-  ["message", "Pesan"], ["occurred_at", "Terjadi di Cashless", fmtTime], ["received_at", "Diterima agent", fmtTime],
+  ["message", "Pesan"], ["occurred_at", "Terjadi di Cashless", fmtTime], ["received_at", "Diterima server", fmtTime],
   ["device_id", "Device ID Cashless"], ["device", "Komponen"], ["app_version", "Versi aplikasi"],
   ["endpoint", "Endpoint"], ["http_status", "HTTP status"], ["duration_ms", "Durasi", (v) => v + " ms"],
   ["retry_count", "Percobaan ulang"], ["transaction_ref", "Ref. transaksi"], ["event_id", "Event ID"],
