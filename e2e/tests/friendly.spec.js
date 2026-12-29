@@ -80,9 +80,12 @@ test("no developer word 'agent' where people read", async ({ page }) => {
 });
 
 test("with a daily reset the hourly chart starts at the reset", async ({ page }) => {
-  // Pretend the wipe ran three hours ago (browser and test share the clock).
+  // Pretend the wipe ran three hours ago. The dashboard reads the reset time
+  // in the browser's time zone, which can differ from this process (CI is UTC).
   const t = new Date(Date.now() - 3 * 3600e3);
-  const at = String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0");
+  const at = new Intl.DateTimeFormat("en-GB", {
+    timeZone: test.info().project.use.timezoneId, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(t);
   await rewrite(page, /\/v1\/auth\/(me|login)$/, (b) => ({ ...b, retention: { daily_reset_at: at, days: 30 } }));
   await login(page, "#/device/STI-G02-POS01");
   await expect(page.locator(".chart svg")).toBeVisible();
